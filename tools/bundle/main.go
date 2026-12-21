@@ -206,15 +206,6 @@ func buildSignedManifest(opts signOptions) (bundleManifest, error) {
 	if err != nil {
 		return bundleManifest{}, err
 	}
-	payload, err := json.Marshal(entries)
-	if err != nil {
-		return bundleManifest{}, fmt.Errorf("marshal entries: %w", err)
-	}
-	digest := sha256.Sum256(payload)
-	sig, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
-	if err != nil {
-		return bundleManifest{}, fmt.Errorf("sign: %w", err)
-	}
 	pubDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
 	if err != nil {
 		return bundleManifest{}, fmt.Errorf("marshal public key: %w", err)
@@ -224,13 +215,48 @@ func buildSignedManifest(opts signOptions) (bundleManifest, error) {
 		return bundleManifest{}, fmt.Errorf("encode public key PEM")
 	}
 
-	return bundleManifest{
+	manifest := bundleManifest{
 		Entries:   entries,
 		Rulepacks: rulepacks,
-		Signature: hex.EncodeToString(sig),
 		PublicKey: string(pubPEM),
 		KID:       opts.KID,
-	}, nil
+	}
+	payload, err := canonicalSignedPayload(&manifest)
+	if err != nil {
+		return bundleManifest{}, err
+	}
+	digest := sha256.Sum256(payload)
+	sig, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
+	if err != nil {
+		return bundleManifest{}, fmt.Errorf("sign: %w", err)
+	}
+	manifest.Signature = hex.EncodeToString(sig)
+	return manifest, nil
+}
+
+// signedManifestContent is the canonical payload bound by the ECDSA signature.
+// Field order is part of the encoding and must stay aligned with the web verifier:
+// entries, kid, public_key_pem, rulepacks. encoding/json sorts the entries map keys.
+type signedManifestContent struct {
+	Entries   map[string]string `json:"entries"`
+	KID       string            `json:"kid"`
+	PublicKey string            `json:"public_key_pem"`
+	Rulepacks []engine.Rulepack `json:"rulepacks"`
+}
+
+func canonicalSignedPayload(m *bundleManifest) ([]byte, error) {
+	rulepacks := append([]engine.Rulepack(nil), m.Rulepacks...)
+	sortRulepacks(rulepacks)
+	payload, err := json.Marshal(signedManifestContent{
+		Entries:   m.Entries,
+		KID:       m.KID,
+		PublicKey: m.PublicKey,
+		Rulepacks: rulepacks,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal signed manifest content: %w", err)
+	}
+	return payload, nil
 }
 
 func signingKey(opts signOptions) (*ecdsa.PrivateKey, error) {
@@ -254,7 +280,10 @@ func loadSigningKey(source string) (*ecdsa.PrivateKey, error) {
 		return nil, fmt.Errorf("invalid PEM private key")
 	}
 	if key, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
-		return requireP256(key)
+		if err := requireP256(key.Curve); err != nil {
+			return nil, err
+		}
+		return key, nil
 	}
 	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
@@ -264,14 +293,17 @@ func loadSigningKey(source string) (*ecdsa.PrivateKey, error) {
 	if !ok {
 		return nil, fmt.Errorf("private key is not ECDSA")
 	}
-	return requireP256(key)
-}
-
-func requireP256(key *ecdsa.PrivateKey) (*ecdsa.PrivateKey, error) {
-	if key.Curve != elliptic.P256() {
-		return nil, fmt.Errorf("signing key must use ECDSA P-256")
+	if err := requireP256(key.Curve); err != nil {
+		return nil, err
 	}
 	return key, nil
+}
+
+func requireP256(curve elliptic.Curve) error {
+	if curve != elliptic.P256() {
+		return fmt.Errorf("key must use ECDSA P-256")
+	}
+	return nil
 }
 
 func readKeyMaterial(source string) ([]byte, error) {
@@ -343,12 +375,15 @@ func verifyBundle(manifestPath, pubKeyPath string) error {
 	if !ok {
 		return fmt.Errorf("not an ECDSA public key")
 	}
+	if err := requireP256(pub.Curve); err != nil {
+		return err
+	}
 	if err := checkManifestConsistency(&m, filepath.Dir(manifestPath)); err != nil {
 		return err
 	}
-	payload, err := json.Marshal(m.Entries)
+	payload, err := canonicalSignedPayload(&m)
 	if err != nil {
-		return fmt.Errorf("marshal entries: %w", err)
+		return err
 	}
 	digest := sha256.Sum256(payload)
 	sig, err := hex.DecodeString(m.Signature)
@@ -379,10 +414,11 @@ func checkManifestConsistency(m *bundleManifest, manifestDir string) error {
 		if rp.ID == "" {
 			return fmt.Errorf("rulepack with empty id in bundle manifest")
 		}
-		if seen[rp.ID] {
-			return fmt.Errorf("duplicate rulepack id %q in bundle manifest", rp.ID)
+		pair := rp.ID + "\x00" + rp.Version
+		if seen[pair] {
+			return fmt.Errorf("duplicate rulepack id %q version %q in bundle manifest", rp.ID, rp.Version)
 		}
-		seen[rp.ID] = true
+		seen[pair] = true
 	}
 	paths := make([]string, 0, len(m.Entries))
 	for path := range m.Entries {
