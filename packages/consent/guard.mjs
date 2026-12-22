@@ -17,10 +17,76 @@ export function verhoeffCheck(numStr) {
   return c === 0;
 }
 
+function luhnCheck(numStr) {
+  let sum = 0;
+  let alt = false;
+  for (let i = numStr.length - 1; i >= 0; i--) {
+    let d = Number(numStr[i]);
+    if (alt) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+    alt = !alt;
+  }
+  return sum % 10 === 0;
+}
+
+function isPlausibleSin(digits) {
+  return /^\d{9}$/.test(digits) && luhnCheck(digits);
+}
+
+function isPlausibleUkNino(value) {
+  const n = value.toUpperCase();
+  if (!/^[A-Z]{2}\d{6}[A-D]$/.test(n)) return false;
+  if (/[DFIQUV]/.test(n[0]) || /[DFIQUVO]/.test(n[1])) return false;
+  return !['BG', 'GB', 'KN', 'NK', 'NT', 'TN', 'ZZ'].includes(n.slice(0, 2));
+}
+
+function isPlausibleZaId(digits) {
+  if (!/^\d{13}$/.test(digits)) return false;
+  const mm = Number(digits.slice(2, 4));
+  const dd = Number(digits.slice(4, 6));
+  if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return false;
+  // validate day/month combo (YY is ambiguous; accept either century for leap day check)
+  const yy = Number(digits.slice(0, 2));
+  const maxDay = new Date(Date.UTC(2000 + yy, mm, 0)).getUTCDate();
+  const maxDay1900 = new Date(Date.UTC(1900 + yy, mm, 0)).getUTCDate();
+  if (dd > maxDay && dd > maxDay1900) return false;
+  return luhnCheck(digits);
+}
+
+const SG_NRIC_TABLES = {
+  S: 'JZIHGFEDCBA',
+  T: 'GFEDCBAJZIH',
+  F: 'XWUTRQPNMLK',
+  G: 'RQPNMLKXWUT',
+  M: 'KLJNPQRTUVWX',
+};
+
+function isPlausibleSgNric(value) {
+  const n = value.toUpperCase();
+  if (!/^[STFGM]\d{7}[A-Z]$/.test(n)) return false;
+  const prefix = n[0];
+  const digits = n.slice(1, 8);
+  const suffix = n[8];
+  const weights = [2, 7, 6, 5, 4, 3, 2];
+  let total = 0;
+  for (let i = 0; i < weights.length; i++) total += Number(digits[i]) * weights[i];
+  if (prefix === 'T' || prefix === 'G') total += 4;
+  if (prefix === 'M') total += 3;
+  const table = SG_NRIC_TABLES[prefix];
+  return table[total % 11] === suffix;
+}
+
 export function looksLikeNationalId(raw) {
   const normalized = String(raw).replace(/[\s-]/g, '');
   if (/^\d{9}$/.test(normalized) && isPlausibleSsn(normalized)) return 'US_SSN';
+  if (isPlausibleSin(normalized)) return 'CA_SIN';
   if (/^[2-9]\d{11}$/.test(normalized) && verhoeffCheck(normalized)) return 'IN_AADHAAR';
+  if (isPlausibleZaId(normalized)) return 'ZA_ID';
+  if (isPlausibleUkNino(normalized)) return 'UK_NINO';
+  if (isPlausibleSgNric(normalized)) return 'SG_NRIC_FIN';
   return null;
 }
 
