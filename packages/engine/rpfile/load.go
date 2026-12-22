@@ -178,6 +178,8 @@ func Load(path string) (*Document, error) {
 					cur.Type = unquote(v)
 				case "currency":
 					cur.Currency = unquote(v)
+				case "pii":
+					cur.PII = unquote(v)
 				case "mutable":
 					cur.Mutable = v == "true"
 				case "ask":
@@ -211,6 +213,8 @@ func Load(path string) (*Document, error) {
 						cur.ID = unquote(v)
 					case "type":
 						cur.Type = unquote(v)
+					case "currency":
+						cur.Currency = unquote(v)
 					case "source":
 						cur.Source = unquote(v)
 					case "clause":
@@ -642,13 +646,52 @@ func parseScalar(v string) any {
 	if n, err := strconv.ParseInt(v, 10, 64); err == nil {
 		return n
 	}
-	// Decimal-looking scalars become float64 so float parameters are
-	// visible to tooling (e.g. rulepack-test --mutate) instead of hiding
-	// as strings. Dates (2026-04-01) never parse as floats and stay strings.
-	if strings.ContainsAny(v, ".eE") {
+	// Decimal-looking scalars become exact engine.Decimal values so authored
+	// decimals (0.1, 1.5) never pick up binary floating-point drift and are
+	// accepted by toDecimal(). Dates (2026-04-01) never parse as decimals and
+	// stay strings. Literals Decimal cannot represent exactly (exponent
+	// notation, or more fractional digits than MaxDecimalScale) fall back to
+	// float64 so they stay visible to tooling instead of hiding as strings.
+	if strings.ContainsAny(v, ".eE") && !isQuoted(v) {
+		if d, ok := parseDecimalScalar(v); ok {
+			return d
+		}
 		if f, err := strconv.ParseFloat(v, 64); err == nil {
 			return f
 		}
 	}
 	return unquote(v)
+}
+
+func isQuoted(v string) bool {
+	if len(v) < 2 {
+		return false
+	}
+	q := v[0]
+	return (q == '"' || q == '\'') && v[len(v)-1] == q
+}
+
+// parseDecimalScalar parses an optionally signed fixed-point literal into an
+// exact engine.Decimal. It reports false when the literal is not a plain
+// fixed-point number that Decimal can hold.
+func parseDecimalScalar(v string) (engine.Decimal, bool) {
+	body := v
+	neg := false
+	if strings.HasPrefix(body, "-") {
+		neg = true
+		body = body[1:]
+	} else if strings.HasPrefix(body, "+") {
+		body = body[1:]
+	}
+	if !strings.Contains(body, ".") || strings.ContainsAny(body, "eE") {
+		return engine.Decimal{}, false
+	}
+	d, err := engine.ParseDecimal(body)
+	if err != nil {
+		return engine.Decimal{}, false
+	}
+	if neg {
+		d.Scaled = -d.Scaled
+	}
+	return d, true
 }
