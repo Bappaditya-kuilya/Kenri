@@ -13,7 +13,7 @@ import {
   VAULT_VERSION_DUAL,
   MIN_PBKDF2_ITERATIONS,
 } from './vault.mjs';
-import { generateReceiptKeyPair, signReceipt, verifyReceipt } from './receipts.mjs';
+import { generateReceiptKeyPair, signReceipt, verifyReceipt, importReceiptPublicKeyJwk } from './receipts.mjs';
 import { looksLikeNationalId } from './guard.mjs';
 import { MockClaimProvider, computeDecisionAssurance } from './claims.mjs';
 import {
@@ -322,4 +322,12 @@ test('dual-slot vault protects one DEK with independent passphrase and PRF slots
   const corruptPass = { ...env, slots: { ...env.slots, passphrase: { ...env.slots.passphrase, wrapped_dek: btoa('bad') } } };
   assert.deepEqual(await decryptVaultDualSlotWithPRF(prf, corruptPass), profile);
   await assert.rejects(() => decryptVaultDualSlotWithPassphrase('correct-horse-battery-staple', corruptPass));
+});
+
+test('importReceiptPublicKeyJwk rejects a private JWK', async () => {
+  const keys = await generateReceiptKeyPair();
+  const publicJwk = await globalThis.crypto.subtle.exportKey('jwk', keys.publicKey);
+  // Same coordinates plus a private scalar: a private JWK passed by mistake.
+  await assert.rejects(importReceiptPublicKeyJwk({ ...publicJwk, d: 'c2VjcmV0' }), TypeError);
+  assert.ok(await importReceiptPublicKeyJwk(publicJwk));
 });
