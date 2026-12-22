@@ -180,6 +180,7 @@ export default function ProgramDetailPage() {
             key={program.id}
             vaultId={program.id}
             program={program.slug ?? program.id}
+            programTitle={program.title}
             check={check}
             inlineRulepack={program.rulepack_spec}
           />
