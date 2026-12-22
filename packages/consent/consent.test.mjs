@@ -265,6 +265,30 @@ test('MockClaimProvider rejects expired receipts and out-of-scope fields', async
   );
 });
 
+test('MockClaimProvider fails closed on a missing or non-array scope and a malformed expires_at', async () => {
+  const kp = await generateReceiptKeyPair();
+  const provider = new MockClaimProvider();
+  const request = async (payload) =>
+    provider.request(['annual_family_income'], await signReceipt(kp.privateKey, payload), kp.publicKey, {});
+
+  await assert.rejects(() => request({ issued_at: '2026-12-02T00:00:00Z' }), /scope must be an array/);
+  await assert.rejects(
+    () => request({ scope: 'annual_family_income', issued_at: '2026-12-02T00:00:00Z' }),
+    /scope must be an array/,
+  );
+  await assert.rejects(
+    () => request({ scope: ['annual_family_income'], issued_at: '2026-12-02T00:00:00Z', expires_at: 'not-a-date' }),
+    /invalid expires_at/,
+  );
+  await assert.rejects(
+    () => request({ scope: ['annual_family_income'], issued_at: '2026-12-02T00:00:00Z', expires_at: 4102444800000 }),
+    /invalid expires_at/,
+  );
+  // A well-formed receipt without expires_at is still accepted.
+  const claims = await request({ scope: ['annual_family_income'], issued_at: '2026-12-02T00:00:00Z' });
+  assert.equal(claims.length, 1);
+});
+
 test('national identifier guard ignores 9-digit numbers SSA never issues', () => {
   for (const s of ['000123456', '666123456', '900123456', '123006789', '123450000']) {
     assert.equal(looksLikeNationalId(s), null, s);
