@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type RefObject } from "react";
 import {
   VAULT_VERSION_DUAL,
+  VAULT_VERSION_DUAL_AAD,
   decryptVault,
   decryptVaultDualSlotWithPassphrase,
   decryptVaultDualSlotWithPRF,
@@ -121,9 +122,13 @@ async function requestPasskeyPRF(): Promise<Uint8Array> {
   return extractPrfBytes(assertion);
 }
 
+function isDualSlotVersion(version: number | undefined): boolean {
+  return version === VAULT_VERSION_DUAL || version === VAULT_VERSION_DUAL_AAD;
+}
+
 function envelopeSupportsPRF(envelope: AnyVaultEnvelope | null): boolean {
   if (!envelope || typeof envelope !== "object") return false;
-  if (envelope.version === VAULT_VERSION_DUAL) {
+  if (isDualSlotVersion(envelope.version)) {
     return Boolean((envelope as DualSlotVaultEnvelope).slots?.prf);
   }
   return (envelope as VaultEnvelope).kdf === "HKDF-SHA256-PRF";
@@ -246,7 +251,7 @@ export function VaultPanel({ formRef, checkId, programTitle, inputIds, ready, on
       const envelope = await loadVaultEnvelope<AnyVaultEnvelope>(key);
       if (!envelope) return "No saved answers for this check.";
       const answers = (
-        envelope.version === VAULT_VERSION_DUAL
+        isDualSlotVersion(envelope.version)
           ? await decryptVaultDualSlotWithPassphrase(passphrase, envelope as DualSlotVaultEnvelope)
           : await decryptVault(passphrase, envelope as VaultEnvelope)
       ) as Record<string, unknown>;
@@ -262,7 +267,7 @@ export function VaultPanel({ formRef, checkId, programTitle, inputIds, ready, on
       if (!envelope) return "No saved answers for this check.";
       const prfBytes = await requestPasskeyPRF();
       const answers = (
-        envelope.version === VAULT_VERSION_DUAL
+        isDualSlotVersion(envelope.version)
           ? await decryptVaultDualSlotWithPRF(prfBytes, envelope as DualSlotVaultEnvelope)
           : await decryptVaultWithPRF(prfBytes, envelope as VaultEnvelope)
       ) as Record<string, unknown>;
