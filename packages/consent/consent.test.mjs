@@ -53,6 +53,39 @@ test('national identifier guard blocks SSN and Verhoeff-valid Aadhaar', () => {
   assert.equal(looksLikeNationalId('500000'), null);
 });
 
+test('national identifier guard detects CA SIN, UK NINO, ZA ID, and SG NRIC/FIN (#296)', () => {
+  // CA SIN (Luhn)
+  assert.equal(looksLikeNationalId('900-123-456'), 'CA_SIN');
+  assert.equal(looksLikeNationalId('900123456'), 'CA_SIN');
+  assert.equal(looksLikeNationalId('000-123-456'), null); // not SSN, bad Luhn
+  assert.equal(looksLikeNationalId('000123455'), null); // SIN first digit 0 not issued to individuals (not SSN either)
+  assert.equal(looksLikeNationalId('800123457'), 'US_SSN'); // SIN first digit 8 reserved for BN, but valid SSN area takes priority
+
+  // UK NINO (format/prefix)
+  assert.equal(looksLikeNationalId('AB123456C'), 'UK_NINO');
+  assert.equal(looksLikeNationalId('ab123456c'), 'UK_NINO');
+  assert.equal(looksLikeNationalId('QQ123456C'), null); // bad prefix
+  assert.equal(looksLikeNationalId('BG123456A'), null); // disallowed prefix
+  assert.equal(looksLikeNationalId('AB123456E'), null); // bad suffix
+
+  // ZA ID (13 digits, valid DOB, Luhn)
+  assert.equal(looksLikeNationalId('8001015009087'), 'ZA_ID');
+  assert.equal(looksLikeNationalId('8001015009084'), null); // bad Luhn
+  assert.equal(looksLikeNationalId('9913325009087'), null); // invalid DOB month/day
+
+  // SG NRIC/FIN (mod-11 checksum)
+  assert.equal(looksLikeNationalId('S1234567D'), 'SG_NRIC_FIN');
+  assert.equal(looksLikeNationalId('T1234567J'), 'SG_NRIC_FIN'); // T uses S table, +4 offset → J
+  assert.equal(looksLikeNationalId('F1234567N'), 'SG_NRIC_FIN');
+  assert.equal(looksLikeNationalId('G1234567X'), 'SG_NRIC_FIN'); // G uses F table, +4 offset → X
+  assert.equal(looksLikeNationalId('M1234567K'), 'SG_NRIC_FIN'); // M: XWUTRQPNJLK, +3 offset → K
+  assert.equal(looksLikeNationalId('T1234567G'), null); // old wrong checksum for T
+  assert.equal(looksLikeNationalId('G1234567R'), null); // old wrong checksum for G
+  assert.equal(looksLikeNationalId('M1234567W'), null); // old wrong checksum for M
+  assert.equal(looksLikeNationalId('S1234567A'), null); // bad checksum
+  assert.equal(looksLikeNationalId('A1234567D'), null); // bad prefix
+});
+
 test('MockClaimProvider verifies receipt and computeDecisionAssurance uses weakest provenance', async () => {
   const kp = await generateReceiptKeyPair();
   const receipt = await signReceipt(kp.privateKey, {
@@ -290,9 +323,11 @@ test('MockClaimProvider fails closed on a missing or non-array scope and a malfo
 });
 
 test('national identifier guard ignores 9-digit numbers SSA never issues', () => {
-  for (const s of ['000123456', '666123456', '900123456', '123006789', '123450000']) {
+  for (const s of ['000123456', '666123456', '123006789', '123450000']) {
     assert.equal(looksLikeNationalId(s), null, s);
   }
+  // Luhn-valid 9-digit non-SSN is treated as CA_SIN (#296), not US_SSN.
+  assert.equal(looksLikeNationalId('900123456'), 'CA_SIN');
   assert.equal(looksLikeNationalId('123456789'), 'US_SSN');
 });
 
