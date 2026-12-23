@@ -383,6 +383,28 @@ func TestPacketEndpoint(t *testing.T) {
 			code:   "invalid_as_of",
 		},
 		{
+			name: "unknown scheme",
+			body: `{
+                "scheme_id": "../../etc/passwd",
+                "version": "0.2.0",
+                "as_of": "2026-12-10",
+                "consent": true
+            }`,
+			status: http.StatusUnprocessableEntity,
+			code:   "unknown_scheme",
+		},
+		{
+			name: "unknown version",
+			body: `{
+                "scheme_id": "in.example.merit-scholarship",
+                "version": "9.9.9",
+                "as_of": "2026-12-10",
+                "consent": true
+            }`,
+			status: http.StatusUnprocessableEntity,
+			code:   "unknown_version",
+		},
+		{
 			name: "valid request without worker config",
 			body: `{
                 "scheme_id": "in.example.merit-scholarship",
@@ -403,6 +425,7 @@ func TestPacketEndpoint(t *testing.T) {
 				"/v1/packets",
 				strings.NewReader(tc.body),
 			)
+			req.Header.Set("Content-Type", "application/json")
 
 			rec := httptest.NewRecorder()
 
@@ -791,8 +814,8 @@ func TestJSONSecurityHeadersAndContentTypeEnforcement(t *testing.T) {
 		t.Fatalf("missing security headers on 200: %v", rec.Header())
 	}
 
-	// Error response headers and 415 enforcement on /v1/evaluate and /v1/screen.
-	for _, path := range []string{"/v1/evaluate", "/v1/screen"} {
+	// Error response headers and 415 enforcement on /v1/evaluate, /v1/screen and /v1/packets.
+	for _, path := range []string{"/v1/evaluate", "/v1/screen", "/v1/packets"} {
 		for _, ct := range []string{"", "text/plain", "invalid/type;;"} {
 			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
 			if ct != "" {
@@ -843,7 +866,7 @@ func TestPacketForwardingToWorker(t *testing.T) {
 			},
 		})
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/packets", strings.NewReader(validBody)))
+		mux.ServeHTTP(rec, packetRequestJSON(validBody))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 		}
@@ -885,7 +908,7 @@ func TestPacketForwardingToWorker(t *testing.T) {
 					},
 				})
 				rec := httptest.NewRecorder()
-				mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/packets", strings.NewReader(validBody)))
+				mux.ServeHTTP(rec, packetRequestJSON(validBody))
 				if rec.Code != tc.wantStatus {
 					t.Errorf("got %d, want %d (%s)", rec.Code, tc.wantStatus, rec.Body.String())
 				}
@@ -914,9 +937,74 @@ func TestPacketForwardingToWorker(t *testing.T) {
 			},
 		})
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/packets", strings.NewReader(validBody)))
+		mux.ServeHTTP(rec, packetRequestJSON(validBody))
 		if rec.Code != http.StatusGatewayTimeout {
 			t.Fatalf("expected 504, got %d: %s", rec.Code, rec.Body.String())
 		}
 	})
+}
+
+func packetRequestJSON(body string) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/v1/packets", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	return req
+}
+
+func TestPacketUnavailableCatalog(t *testing.T) {
+	mux := NewMuxWithConfig(APIConfig{
+		CatalogRoot: t.TempDir(),
+		Worker:      PacketWorkerConfig{URL: "http://127.0.0.1:1", AuthToken: "token"},
+	})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, packetRequestJSON(`{"scheme_id":"in.example.merit-scholarship","version":"0.2.0","as_of":"2026-12-10","consent":true}`))
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "catalog_unavailable") {
+		t.Fatalf("expected 503 catalog_unavailable, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPacketWorkerRedirectsAreNotFollowed(t *testing.T) {
+	const secret = "shared-worker-secret"
+	var redirectTargetHit bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectTargetHit = true
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"fields":{}}`))
+	}))
+	defer target.Close()
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/v1/render", http.StatusTemporaryRedirect)
+	}))
+	defer worker.Close()
+
+	for _, tc := range []struct {
+		name   string
+		client *http.Client
+	}{
+		{"default client", nil},
+		{"caller supplied client", worker.Client()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			redirectTargetHit = false
+			mux := NewMuxWithConfig(APIConfig{
+				CatalogRoot: "../../rulepacks",
+				Worker: PacketWorkerConfig{
+					URL:        worker.URL,
+					AuthToken:  secret,
+					Timeout:    2 * time.Second,
+					HTTPClient: tc.client,
+				},
+			})
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, packetRequestJSON(`{"scheme_id":"in.example.merit-scholarship","version":"0.2.0","as_of":"2026-12-10","consent":true,"inputs":{}}`))
+			if rec.Code != http.StatusBadGateway {
+				t.Fatalf("expected 502 for a worker redirect, got %d: %s", rec.Code, rec.Body.String())
+			}
+			if redirectTargetHit {
+				t.Fatal("redirect from the packet worker was followed")
+			}
+		})
+	}
+	if worker.Client().CheckRedirect != nil {
+		t.Fatal("caller-supplied client was modified")
+	}
 }

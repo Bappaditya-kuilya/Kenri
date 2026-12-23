@@ -209,9 +209,12 @@ paths:
       summary: Generate a consent-scoped application packet
       security: []
       description: >
-        Validates explicit consent and request fields, then forwards packet
-        rendering to the internal packet worker service and returns the
-        rendered packet envelope.
+        Requires a JSON Content-Type (otherwise 415), checks that scheme_id
+        and version name a scheme and version in the loaded catalog (otherwise
+        422 unknown_scheme or unknown_version), validates explicit consent and
+        request fields, then forwards packet rendering to the internal packet
+        worker service and returns the rendered packet envelope. Redirects from
+        the worker are not followed.
       requestBody:
         required: true
         content:
@@ -237,6 +240,8 @@ paths:
         "400":
           $ref: "#/components/responses/ErrorResponse"
         "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "415":
           $ref: "#/components/responses/ErrorResponse"
         "422":
           $ref: "#/components/responses/ErrorResponse"

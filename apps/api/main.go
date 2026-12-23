@@ -168,6 +168,38 @@ func loadCatalogAndIndex(root string) ([]SchemeEntry, *engine.SchemeIndex, error
 	return out, engine.BuildSchemeIndex(rulepacks), nil
 }
 
+// schemeVersionSet indexes the catalog as scheme ID -> published versions, so
+// packet requests can only name a scheme and version that were loaded.
+func schemeVersionSet(catalog []SchemeEntry) map[string]map[string]bool {
+	out := make(map[string]map[string]bool, len(catalog))
+	for _, entry := range catalog {
+		versions := make(map[string]bool, len(entry.Versions))
+		for _, v := range entry.Versions {
+			versions[v] = true
+		}
+		out[entry.ID] = versions
+	}
+	return out
+}
+
+// packetWorkerClient returns the HTTP client used for the packet worker. It
+// never follows redirects: a redirect from the worker is returned as-is and
+// treated as a failed render, so the bearer token and payload are only ever
+// sent to the configured worker URL. A caller-supplied client is copied rather
+// than modified.
+func packetWorkerClient(base *http.Client, timeout time.Duration) *http.Client {
+	var client http.Client
+	if base != nil {
+		client = *base
+	} else {
+		client = http.Client{Timeout: timeout}
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &client
+}
+
 // loadCatalog builds the scheme catalog from the rulepacks under root.
 func loadCatalog(root string) ([]SchemeEntry, error) {
 	catalog, _, err := loadCatalogAndIndex(root)
@@ -252,10 +284,8 @@ func NewMuxWithConfig(cfg APIConfig) http.Handler {
 	if workerTimeout <= 0 {
 		workerTimeout = defaultWorkerTimeout
 	}
-	workerClient := cfg.Worker.HTTPClient
-	if workerClient == nil {
-		workerClient = &http.Client{Timeout: workerTimeout}
-	}
+	workerClient := packetWorkerClient(cfg.Worker.HTTPClient, workerTimeout)
+	catalogVersions := schemeVersionSet(catalog)
 
 	mux := http.NewServeMux()
 
@@ -540,6 +570,10 @@ func NewMuxWithConfig(cfg APIConfig) http.Handler {
 		w http.ResponseWriter,
 		r *http.Request,
 	) {
+		if !isJSONContentType(r.Header.Get("Content-Type")) {
+			writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
+			return
+		}
 		r.Body = http.MaxBytesReader(
 			w,
 			r.Body,
@@ -566,6 +600,22 @@ func NewMuxWithConfig(cfg APIConfig) http.Handler {
 				"invalid_packet_request",
 				"scheme_id and version are required",
 			)
+			return
+		}
+
+		schemeID := strings.TrimSpace(req.SchemeID)
+		version := strings.TrimSpace(req.Version)
+		if catalogErr != nil {
+			writeError(w, http.StatusServiceUnavailable, "catalog_unavailable", "scheme catalog is unavailable")
+			return
+		}
+		versions, knownScheme := catalogVersions[schemeID]
+		if !knownScheme {
+			writeError(w, http.StatusUnprocessableEntity, "unknown_scheme", "scheme_id is not in the catalog")
+			return
+		}
+		if !versions[version] {
+			writeError(w, http.StatusUnprocessableEntity, "unknown_version", "version is not published for this scheme")
 			return
 		}
 
@@ -604,7 +654,7 @@ func NewMuxWithConfig(cfg APIConfig) http.Handler {
 			inputs = engine.Inputs{}
 		}
 		upstreamPayload, err := json.Marshal(map[string]any{
-			"template": strings.TrimSpace(req.SchemeID) + ".json",
+			"template": schemeID + ".json",
 			"data":     inputs,
 		})
 		if err != nil {
