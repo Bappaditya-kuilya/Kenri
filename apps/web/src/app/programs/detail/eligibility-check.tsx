@@ -12,6 +12,7 @@ import {
   type SensitivityItem,
   type SensitivityRulepack,
 } from "../../../lib/what-if-sensitivity";
+import { aggregateHousehold, type HouseholdAggregate } from "../../../lib/household";
 import { Icon } from "../../ui-icon";
 import { useI18n } from "../../locale-provider";
 
@@ -56,6 +57,13 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
   const [sensitivityItems, setSensitivityItems] = useState<SensitivityItem[]>([]);
   const [whatIfError, setWhatIfError] = useState(false);
   const resultHeading = useRef<HTMLHeadingElement>(null);
+
+  // Household members: each member answers the same rulepack inputs; decisions
+  // are evaluated per member and aggregated client-side. Defaults to a single
+  // member so existing single-person checkers are unchanged.
+  const [members, setMembers] = useState<string[]>(["primary"]);
+  const [memberDecisions, setMemberDecisions] = useState<Record<string, WasmDecision>>({});
+  const [householdAggregate, setHouseholdAggregate] = useState<HouseholdAggregate | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -106,6 +114,47 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
     setSensitivityItems([]);
     setWhatIfError(false);
     setHypotheticalActive(false);
+    setMemberDecisions({});
+    setHouseholdAggregate(null);
+  }
+
+  function addMember() {
+    setMembers((prev) => [...prev, `member-${prev.length + 1}`]);
+  }
+
+  function removeMember(memberId: string) {
+    if (members.length <= 1) return;
+    setMembers((prev) => prev.filter((m) => m !== memberId));
+    setMemberDecisions((prev) => {
+      const { [memberId]: _removed, ...rest } = prev;
+      return rest;
+    });
+  }
+
+  function collectMemberAnswers(form: FormData, memberId: string): Record<string, EligibilityAnswer> {
+    return collectEligibilityAnswers(
+      published!.rulepack.inputs,
+      (id) => form.get(`${memberId}-${id}`),
+      check.questions,
+    );
+  }
+
+  function evaluateHousehold(form: FormData) {
+    const today = localDate();
+    const nextDecisions: Record<string, WasmDecision> = {};
+    for (const memberId of members) {
+      const answers = collectMemberAnswers(form, memberId);
+      const result = evaluateWithWasm(published!.rulepack, answers, today);
+      if (!result || !Object.hasOwn(outcomeKeys, result.outcome)) throw new Error("Invalid outcome");
+      nextDecisions[memberId] = result;
+    }
+    setMemberDecisions(nextDecisions);
+    setHouseholdAggregate(
+      aggregateHousehold(
+        Object.entries(nextDecisions).map(([memberId, decision]) => ({ memberId, decision })),
+      ),
+    );
+    return nextDecisions;
   }
 
   function applyAnswerToForm(form: HTMLFormElement, id: string, value: EligibilityAnswer | undefined) {
@@ -212,19 +261,14 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
     }
 
     const form = new FormData(event.currentTarget);
-
     try {
-      const answers = collectEligibilityAnswers(
-        published.rulepack.inputs,
-        (id) => form.get(id),
-        check.questions,
-      );
-      const result = evaluateWithWasm(published.rulepack, answers, today);
-      if (!result || !Object.hasOwn(outcomeKeys, result.outcome)) throw new Error("Invalid outcome");
-      setOriginalAnswers(answers);
+      const nextDecisions = evaluateHousehold(form);
+      const first = nextDecisions[members[0]];
+      setOriginalAnswers(collectMemberAnswers(form, members[0]));
       setHypotheticalActive(false);
-      setDecision(result);
-      runWhatIfEvaluation(answers, result, today);
+      setDecision(first);
+      setAnswered(members.length > 1 ? members.length : [...form.values()].filter(Boolean).length);
+      runWhatIfEvaluation(collectMemberAnswers(form, members[0]), first, today);
     } catch {
       setEvaluationError(true);
     }
@@ -242,42 +286,84 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
         </header>
         {published && !expired && (
           <div className="completion">
-            <label htmlFor="answer-progress">{answered} of {published.rulepack.inputs.length} answered</label>
-            <progress id="answer-progress" max={published.rulepack.inputs.length} value={answered} />
+            {members.length > 1
+              ? <label htmlFor="household-progress">{members.length} household members evaluated</label>
+              : <label htmlFor="answer-progress">{answered} of {published.rulepack.inputs.length} answered</label>}
+            {members.length > 1 ? (
+              <progress id="household-progress" max={members.length} value={Object.keys(memberDecisions).length} />
+            ) : (
+              <progress id="answer-progress" max={published.rulepack.inputs.length} value={answered} />
+            )}
           </div>
         )}
+        <div className="household-roster">
+          <h4>{members.length === 1 ? "Single member" : "Household members"}</h4>
+          <div className="roster-actions">
+            {members.map((memberId) => (
+              <div key={memberId} className="roster-member">
+                <span>{memberId}</span>
+                {members.length > 1 && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => removeMember(memberId)}
+                    aria-label={`Remove ${memberId}`}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            ))}
+            <button type="button" className="secondary" onClick={addMember}>Add household member</button>
+          </div>
+        </div>
         <fieldset className="question-list" disabled={!published || expired}>
-          {published?.rulepack.inputs.map(({ id, type, currency }) => {
-            const question = check.questions[id];
-            if (!question) return null;
-            const hintId = question.hint ? `hint-${id}` : undefined;
-            if (type === "int" || type === "money") return (
-              <label className="question numeric-question" key={id}>
-                {question.label}{type === "money" ? (currency ? ` (${currency}, whole units)` : " (whole units)") : ""}
-                {question.hint && <small id={hintId}>{question.hint}</small>}
-                <input name={id} type="number" min={question.min} max={question.max} step="1" inputMode="numeric" autoComplete="off" aria-describedby={hintId} placeholder={type === "money" ? "Enter amount" : "Enter number"} />
-              </label>
-            );
-            if (type === "date") return (
-              <label className="question numeric-question" key={id}>
-                {question.label}
-                {question.hint && <small id={hintId}>{question.hint}</small>}
-                <input name={id} type="date" autoComplete="off" aria-describedby={hintId} />
-              </label>
-            );
-            if (type !== "bool") return null;
-            return (
-              <fieldset className="question" key={id} aria-describedby={hintId}>
-                <legend>{question.label}</legend>
-                {question.hint && <small id={hintId}>{question.hint}</small>}
-                <div className="answer-options">
-                  {[["yes", t("checker.yes")], ["no", t("checker.no")], ["", t("checker.not_sure")]].map(([value, label]) => (
-                    <label key={value || "unknown"}><input type="radio" name={id} value={value} /><span>{label}</span></label>
-                  ))}
-                </div>
-              </fieldset>
-            );
-          })}
+          {members.map((memberId) => (
+            <section key={memberId} className="member-panel">
+              <h5>{memberId}</h5>
+              {published?.rulepack.inputs.map(({ id, type, currency }) => {
+                const question = check.questions[id];
+                if (!question) return null;
+                const hintId = `hint-${memberId}-${id}`;
+                if (type === "int" || type === "money") return (
+                  <label className="question numeric-question" key={`${memberId}-${id}`}>
+                    {question.label}{type === "money" ? (currency ? ` (${currency}, whole units)` : " (whole units)") : ""}
+                    {question.hint && <small id={hintId}>{question.hint}</small>}
+                    <input
+                      name={`${memberId}-${id}`}
+                      type="number"
+                      min={question.min}
+                      max={question.max}
+                      step="1"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      aria-describedby={hintId}
+                      placeholder={type === "money" ? "Enter amount" : "Enter number"}
+                    />
+                  </label>
+                );
+                if (type === "date") return (
+                  <label className="question numeric-question" key={`${memberId}-${id}`}>
+                    {question.label}
+                    {question.hint && <small id={hintId}>{question.hint}</small>}
+                    <input name={`${memberId}-${id}`} type="date" autoComplete="off" aria-describedby={hintId} />
+                  </label>
+                );
+                if (type !== "bool") return null;
+                return (
+                  <fieldset className="question" key={`${memberId}-${id}`} aria-describedby={hintId}>
+                    <legend>{question.label}</legend>
+                    {question.hint && <small id={hintId}>{question.hint}</small>}
+                    <div className="answer-options">
+                      {[["yes", t("checker.yes")], ["no", t("checker.no")], ["", t("checker.not_sure")]].map(([value, label]) => (
+                        <label key={`${memberId}-${value || "unknown"}`}><input type="radio" name={`${memberId}-${id}`} value={value} /><span>{label}</span></label>
+                      ))}
+                    </div>
+                  </fieldset>
+                );
+              })}
+            </section>
+          ))}
           <p className="form-hint">{t("checker.optional_hint")}</p>
           <div className="actions">
             <button className="primary" type="submit">{t("checker.submit")} <Icon name="arrow" /></button>
@@ -290,14 +376,17 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
         {evaluationError && <p className="checker-message" role="alert">{t("checker.eval_error")}</p>}
       </form>
 
-      <VaultPanel
-        key={check.id}
-        formRef={formRef}
-        checkId={`${vaultId ?? program}:${check.id}`}
-        inputIds={published?.rulepack.inputs.map(({ id }) => id) ?? []}
-        ready={Boolean(published) && !expired}
-        onRestore={(count) => { clearResult(); setAnswered(count); }}
-      />
+      {members.map((memberId) => (
+        <VaultPanel
+          key={memberId}
+          formRef={formRef}
+          checkId={`${vaultId ?? program}:${check.id}`}
+          memberId={memberId}
+          inputIds={published?.rulepack.inputs.map(({ id }) => id) ?? []}
+          ready={Boolean(published) && !expired}
+          onRestore={(count) => { clearResult(); setAnswered(count); }}
+        />
+      ))}
 
       <section aria-live="polite" aria-atomic="true">
         {decision && (
@@ -321,6 +410,22 @@ export function EligibilityCheck({ vaultId, program, check, inlineRulepack }: { 
             <p>{t("checker.final_decision_note")}</p>
             <p className="source-date">Rule {decision.version} · {decision.status} · {displayDate(decision.as_of)}</p>
           </div>
+        )}
+        {members.length > 1 && householdAggregate && (
+          <section className="panel" aria-label="Household aggregate">
+            <h3>Household result</h3>
+            <p><strong>Outcome:</strong> {householdAggregate.householdOutcome}</p>
+            <p>
+              {members.length} members ·{" "}
+              {householdAggregate.anyEligible ? "at least one eligible" : "none eligible"} ·{" "}
+              {householdAggregate.allEligible ? "all eligible" : "not all eligible"}
+            </p>
+            <ul>
+              {Object.entries(householdAggregate.byMember).map(([memberId, outcome]) => (
+                <li key={memberId}>{memberId}: {outcome}</li>
+              ))}
+            </ul>
+          </section>
         )}
       </section>
       {decision && (

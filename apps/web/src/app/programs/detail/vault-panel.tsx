@@ -24,6 +24,7 @@ import {
 type Props = {
   formRef: RefObject<HTMLFormElement | null>;
   checkId: string;
+  memberId?: string;
   inputIds: string[];
   ready: boolean;
   onRestore: (count: number) => void;
@@ -108,7 +109,7 @@ function envelopeSupportsPRF(envelope: AnyVaultEnvelope | null): boolean {
   return (envelope as VaultEnvelope).kdf === "HKDF-SHA256-PRF";
 }
 
-export function VaultPanel({ formRef, checkId, inputIds, ready, onRestore }: Props) {
+export function VaultPanel({ formRef, checkId, memberId, inputIds, ready, onRestore }: Props) {
   const [passphrase, setPassphrase] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -117,7 +118,7 @@ export function VaultPanel({ formRef, checkId, inputIds, ready, onRestore }: Pro
   const [hasPrfUnlock, setHasPrfUnlock] = useState(false);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   // Answers are stored per checker: the same input name can mean a different limit elsewhere.
-  const key = `answers:${checkId}`;
+  const key = memberId ? `answers:${checkId}:${memberId}` : `answers:${checkId}`;
 
   const refreshKeys = useCallback(async () => {
     try {
