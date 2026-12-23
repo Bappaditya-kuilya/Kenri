@@ -79,6 +79,24 @@ test('buildDeadlineICS folds on octet boundaries, not inside a UTF-8 character (
   assert.ok(ics.replace(/\r\n /g, '').includes('SUMMARY:' + summary), 'the folded summary does not unfold');
 });
 
+test('buildDeadlineICS rejects invalid Gregorian dates (#297)', () => {
+  for (const bad of ['2026-02-31', '2026-13-45', '2025-02-29', '2026-00-10', '2026-04-31']) {
+    assert.throws(() => buildDeadlineICS({ uid: 'u', summary: 's', description: 'd', dateISO: bad }), /Invalid ISO date/, bad);
+  }
+  assert.doesNotThrow(() => buildDeadlineICS({ uid: 'u', summary: 's', description: 'd', dateISO: '2024-02-29' }));
+});
+
+test('buildDeadlineICS emits DTEND as next day and optional VALARM (#297)', () => {
+  const ics = buildDeadlineICS({ uid: 'u', summary: 's', description: 'd', dateISO: '2026-10-31' });
+  assert.match(ics, /DTSTART;VALUE=DATE:20261031/);
+  assert.match(ics, /DTEND;VALUE=DATE:20261101/);
+  assert.doesNotMatch(ics, /BEGIN:VALARM/);
+
+  const withAlarm = buildDeadlineICS({ uid: 'u', summary: 's', description: 'd', dateISO: '2026-12-31', reminderDaysBefore: 2 });
+  assert.match(withAlarm, /DTEND;VALUE=DATE:20270101/);
+  assert.match(withAlarm, /BEGIN:VALARM\r\nTRIGGER:-P2D\r\nACTION:DISPLAY\r\nDESCRIPTION:Reminder\r\nEND:VALARM/);
+});
+
 test('mapProfileToForm maps declarative form-template fields', () => {
   const tpl = JSON.parse(fs.readFileSync('packages/form-templates/in.example.merit-scholarship.json', 'utf8'));
   const out = mapProfileToForm(tpl, { dob: '2007-01-01', annual_family_income: 500000, enrolled: true }, { decision_digest: 'abc' });
