@@ -58,6 +58,8 @@ test('national identifier guard detects CA SIN, UK NINO, ZA ID, and SG NRIC/FIN 
   assert.equal(looksLikeNationalId('900-123-456'), 'CA_SIN');
   assert.equal(looksLikeNationalId('900123456'), 'CA_SIN');
   assert.equal(looksLikeNationalId('000-123-456'), null); // not SSN, bad Luhn
+  assert.equal(looksLikeNationalId('000123455'), null); // SIN first digit 0 not issued to individuals (not SSN either)
+  assert.equal(looksLikeNationalId('800123457'), 'US_SSN'); // SIN first digit 8 reserved for BN, but valid SSN area takes priority
 
   // UK NINO (format/prefix)
   assert.equal(looksLikeNationalId('AB123456C'), 'UK_NINO');
@@ -73,9 +75,13 @@ test('national identifier guard detects CA SIN, UK NINO, ZA ID, and SG NRIC/FIN 
 
   // SG NRIC/FIN (mod-11 checksum)
   assert.equal(looksLikeNationalId('S1234567D'), 'SG_NRIC_FIN');
-  assert.equal(looksLikeNationalId('T1234567G'), 'SG_NRIC_FIN');
+  assert.equal(looksLikeNationalId('T1234567J'), 'SG_NRIC_FIN'); // T uses S table, +4 offset → J
   assert.equal(looksLikeNationalId('F1234567N'), 'SG_NRIC_FIN');
-  assert.equal(looksLikeNationalId('G1234567R'), 'SG_NRIC_FIN');
+  assert.equal(looksLikeNationalId('G1234567X'), 'SG_NRIC_FIN'); // G uses F table, +4 offset → X
+  assert.equal(looksLikeNationalId('M1234567K'), 'SG_NRIC_FIN'); // M: XWUTRQPNJLK, +3 offset → K
+  assert.equal(looksLikeNationalId('T1234567G'), null); // old wrong checksum for T
+  assert.equal(looksLikeNationalId('G1234567R'), null); // old wrong checksum for G
+  assert.equal(looksLikeNationalId('M1234567W'), null); // old wrong checksum for M
   assert.equal(looksLikeNationalId('S1234567A'), null); // bad checksum
   assert.equal(looksLikeNationalId('A1234567D'), null); // bad prefix
 });

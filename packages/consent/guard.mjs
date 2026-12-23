@@ -33,7 +33,9 @@ function luhnCheck(numStr) {
 }
 
 function isPlausibleSin(digits) {
-  return /^\d{9}$/.test(digits) && luhnCheck(digits);
+  // Service Canada issues individual SINs starting 1-7 or 9 only; 0 is CRA-assigned,
+  // 8 is reserved for business numbers (BN).
+  return /^[1-79]\d{8}$/.test(digits) && luhnCheck(digits);
 }
 
 function isPlausibleUkNino(value) {
@@ -58,10 +60,10 @@ function isPlausibleZaId(digits) {
 
 const SG_NRIC_TABLES = {
   S: 'JZIHGFEDCBA',
-  T: 'GFEDCBAJZIH',
+  T: 'JZIHGFEDCBA', // S table; +4 offset applied below
   F: 'XWUTRQPNMLK',
-  G: 'RQPNMLKXWUT',
-  M: 'KLJNPQRTUVWX',
+  G: 'XWUTRQPNMLK', // F table; +4 offset applied below
+  M: 'XWUTRQPNJLK', // 11 letters, excludes V; +3 offset applied below
 };
 
 function isPlausibleSgNric(value) {
