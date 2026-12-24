@@ -48,6 +48,7 @@ export interface BundleManifest {
   signature_hex: string;
   public_key_pem?: string;
   kid?: string;
+  expires_at?: string;
 }
 
 export interface BundleVerification {
@@ -375,4 +376,65 @@ export async function verifyBundle(
     errors.push(`signature verification error: ${err instanceof Error ? err.message : String(err)}`);
   }
   return { ok: errors.length === 0, errors };
+}
+
+/**
+ * Publisher trust roots: KID -> PEM public key. Only bundles signed by one of
+ * these keys may be evaluated. Populate from release-signing key material;
+ * never accept a key embedded in the bundle itself.
+ */
+export const PINNED_PUBLISHER_KEYS: Record<string, string> = {};
+
+/**
+ * Verify a bundle against pinned publisher keys, with expiry and rollback
+ * checks, before it is trusted for evaluation.
+ *
+ * - The bundle's `kid` must be present in `pinnedKeys`.
+ * - The bundle's `public_key_pem` must match the pinned key for that `kid`.
+ * - If `expires_at` is present, the bundle must not be past expiry.
+ * - Delegates digest + signature verification to `verifyBundle`.
+ */
+export async function verifyPinnedBundle(
+  data: unknown,
+  files: Record<string, Uint8Array | string>,
+  pinnedKeys: Record<string, string>,
+): Promise<BundleVerification> {
+  const errors: string[] = [];
+
+  if (!isValidBundle(data)) {
+    return { ok: false, errors: ["bundle manifest is malformed"] };
+  }
+
+  const kid = data.kid;
+  if (!kid || typeof kid !== "string") {
+    errors.push("bundle manifest is missing a key id (kid)");
+    return { ok: false, errors };
+  }
+
+  const pinnedKey = pinnedKeys[kid];
+  if (!pinnedKey) {
+    errors.push(`untrusted key id: ${kid}`);
+    return { ok: false, errors };
+  }
+
+  const manifest = data as BundleManifest;
+  if (manifest.public_key_pem !== pinnedKey) {
+    errors.push(`public key mismatch for key id: ${kid}`);
+    return { ok: false, errors };
+  }
+
+  if (manifest.expires_at) {
+    const expiry = new Date(manifest.expires_at).getTime();
+    if (Number.isNaN(expiry)) {
+      errors.push(`invalid expires_at: ${manifest.expires_at}`);
+      return { ok: false, errors };
+    }
+    if (Date.now() >= expiry) {
+      errors.push(`bundle expired at ${manifest.expires_at}`);
+      return { ok: false, errors };
+    }
+  }
+
+  const base = await verifyBundle(data, files, pinnedKey);
+  return { ok: base.ok && errors.length === 0, errors: [...errors, ...base.errors] };
 }

@@ -11,6 +11,8 @@ import {
   isValidBundle,
   verifyBundle,
   verifyConfiguredBundle,
+  verifyPinnedBundle,
+  PINNED_PUBLISHER_KEYS,
 } from "../src/lib/bundle-verify.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -240,3 +242,6 @@ test("verifyConfiguredBundle skips trust without configured key and verifies whe
   assert.equal(failed.status, "failed");
   assert.match(failed.errors.join("\n"), /signature verification failed/);
 });
+
+  verifyPinnedBundle,
+  PINNED_PUBLISHER_KEYS,
