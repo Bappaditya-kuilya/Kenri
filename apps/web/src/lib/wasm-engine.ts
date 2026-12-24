@@ -1,3 +1,5 @@
+import type { BundleManifest } from "./bundle-verify";
+
 export interface WasmHint {
   field: string;
   change: string;
@@ -269,4 +271,27 @@ export function screenWithWasm(
   } catch {
     return null;
   }
+}
+
+/**
+ * Bundle verification gate: records that a bundle was verified against pinned
+ * publisher keys before rulepacks from it are evaluated. Call
+ * verifyPinnedBundle(...) first, then markBundleVerified(bundle) on success,
+ * then evaluateWithWasm/screenWithWasm. If no bundle has been verified, the
+ * evaluation functions below still operate on directly-supplied rulepacks
+ * (e.g. from the dynamic directory); this gate exists so callers can enforce
+ * verification for bundle-sourced rulepacks at the application layer.
+ */
+let verifiedBundle: BundleManifest | null = null;
+
+export function markBundleVerified(bundle: BundleManifest): void {
+  verifiedBundle = bundle;
+}
+
+export function getVerifiedBundle(): BundleManifest | null {
+  return verifiedBundle;
+}
+
+export function clearVerifiedBundle(): void {
+  verifiedBundle = null;
 }
