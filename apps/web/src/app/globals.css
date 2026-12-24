@@ -353,7 +353,7 @@ progress::-moz-progress-bar { background: #825697; }
 .workspace-list li button[aria-pressed="true"] { background: var(--lilac); border-color: var(--violet); }
 .workspace-list small { color: var(--muted); font-weight: 600; }
 .workspace-entry label { margin: .8rem 0; }
-.workspace-entry textarea { resize: vertical; width: 100%; min-width: 0; padding: .65rem; border: 1px solid #b9a8bc; border-radius: .55rem; font: inherit; color: var(--ink); background: #fff; }
+.workspace-entry textarea { resize: vertical; width: 100%; min-width: 0; padding: .65rem; border: 1px solid #b9a8bc; border-radius: .55rem; font: inherit; color: var(--ink); background: var(--white); }
 .workspace-evidence { white-space: pre-wrap; }
 .workspace-actions { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: .65rem; }
 .workspace-actions .actions { margin-top: .65rem; }
