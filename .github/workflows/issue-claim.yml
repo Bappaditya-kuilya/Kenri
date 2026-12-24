@@ -19,7 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       issues: write
-      contents: read
+      # listStargazersForRepo requires contents: write for GitHub Actions tokens (403 with read).
+      contents: write
     steps:
       - name: Handle /claim, /unclaim, and /status
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
