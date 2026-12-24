@@ -49,6 +49,20 @@ jobs:
           sha256sum dist/kenri.wasm dist/kenri.wasm.spdx.json dist/kenri-go.spdx.json > dist/checksums.txt
           cp dist/checksums.txt packages/engine/cmd/wasm/SHA256SUMS.txt
           cat dist/checksums.txt
+      - name: Sign release artifacts with publisher key
+        env:
+          KENRI_BUNDLE_KEY: ${{ secrets.KENRI_BUNDLE_KEY }}
+        run: |
+          if [ -z "$KENRI_BUNDLE_KEY" ]; then
+            echo "KENRI_BUNDLE_KEY secret not set; skipping artifact signing"
+            exit 0
+          fi
+          printf '%s' "$KENRI_BUNDLE_KEY" > /tmp/publisher_key.pem
+          chmod 600 /tmp/publisher_key.pem
+          openssl dgst -sha256 -sign /tmp/publisher_key.pem -out dist/checksums.txt.sig dist/checksums.txt
+          openssl dgst -sha256 -sign /tmp/publisher_key.pem -out dist/kenri.wasm.sig dist/kenri.wasm
+          shred -u /tmp/publisher_key.pem
+          echo "KENRI_BUNDLE_KID=${{ secrets.KENRI_BUNDLE_KID }}" >> $GITHUB_ENV
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -62,7 +76,9 @@ jobs:
           name: kenri-engine-wasm
           path: |
             dist/kenri.wasm
+            dist/kenri.wasm.sig
             dist/checksums.txt
+            dist/checksums.txt.sig
             dist/kenri.wasm.spdx.json
             dist/kenri-go.spdx.json
             packages/engine/cmd/wasm/SHA256SUMS.txt

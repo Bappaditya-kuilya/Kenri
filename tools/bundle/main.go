@@ -31,11 +31,13 @@ const (
 )
 
 type bundleManifest struct {
-	Entries   map[string]string `json:"entries"`
-	Rulepacks []engine.Rulepack `json:"rulepacks"`
-	Signature string            `json:"signature_hex"`
-	PublicKey string            `json:"public_key_pem,omitempty"`
-	KID       string            `json:"kid,omitempty"`
+	Entries      map[string]string `json:"entries"`
+	Rulepacks    []engine.Rulepack `json:"rulepacks"`
+	Signature    string            `json:"signature_hex"`
+	PublicKey    string            `json:"public_key_pem,omitempty"`
+	KID          string            `json:"kid,omitempty"`
+	ExpiresAt    string            `json:"expires_at,omitempty"`
+	PreviousKIDs []string          `json:"previous_kids,omitempty"`
 }
 
 type signOptions struct {
@@ -392,6 +394,15 @@ func verifyBundle(manifestPath, pubKeyPath string) error {
 	}
 	if !ecdsa.VerifyASN1(pub, digest[:], sig) {
 		return fmt.Errorf("ECDSA P-256 signature verification failed")
+	}
+	if m.ExpiresAt != "" {
+		expiry, err := time.Parse(time.RFC3339, m.ExpiresAt)
+		if err != nil {
+			return fmt.Errorf("parse expires_at: %w", err)
+		}
+		if time.Now().After(expiry) {
+			return fmt.Errorf("bundle expired at %s", m.ExpiresAt)
+		}
 	}
 	return nil
 }
