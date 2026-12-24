@@ -26,6 +26,20 @@ export function localDate(date = new Date()) {
     .join("-");
 }
 
+function isListInputType(type) {
+  return (
+    type === "list" ||
+    (typeof type === "string" && /^list<.+>$/.test(type))
+  );
+}
+
+function isSupportedInputType(type) {
+  return (
+    ["bool", "int", "decimal", "date", "money", "enum", "string", "text"].includes(type) ||
+    isListInputType(type)
+  );
+}
+
 function isRecord(value) {
   return (
     value !== null &&
@@ -77,10 +91,20 @@ export function validateConfig(config) {
 
     seen.add(input.id);
 
-    if (!["bool", "int", "date", "money"].includes(input.type)) {
+    if (!isSupportedInputType(input.type)) {
       throw new Error(
         `Unsupported input type: ${input.type}`,
       );
+    }
+
+    if (input.type === "enum" && input.values !== undefined) {
+      if (
+        !Array.isArray(input.values) ||
+        input.values.length === 0 ||
+        input.values.some((v) => typeof v !== "string" || !v)
+      ) {
+        throw new Error("Invalid enum values.");
+      }
     }
 
     if (!Object.hasOwn(questions_spec, input.id)) {
@@ -105,10 +129,11 @@ export function validateConfig(config) {
     }
 
     for (const bound of ["min", "max"]) {
-      if (
-        question[bound] !== undefined &&
-        !Number.isSafeInteger(question[bound])
-      ) {
+      const validBound =
+        input.type === "decimal"
+          ? typeof question[bound] === "number" && Number.isFinite(question[bound])
+          : Number.isSafeInteger(question[bound]);
+      if (question[bound] !== undefined && !validBound) {
         throw new Error("Invalid numeric question bound.");
       }
     }
@@ -252,6 +277,46 @@ export function collectAnswers(config, formData) {
   const answers = Object.create(null);
 
   for (const input of config.rulepack_spec.inputs) {
+    if (isListInputType(input.type)) {
+      const allValues =
+        typeof formData.getAll === "function"
+          ? formData
+              .getAll(input.id)
+              .filter((entry) => typeof entry === "string" && entry.trim() !== "")
+              .map((entry) => entry.trim())
+          : [];
+      const single = formData.get(input.id);
+
+      if (allValues.length > 1) {
+        answers[input.id] = allValues;
+        continue;
+      }
+
+      const raw = allValues[0] ?? (typeof single === "string" ? single.trim() : "");
+      if (!raw) {
+        continue;
+      }
+
+      if (raw.startsWith("[")) {
+        let parsed;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          throw new Error("Please enter a valid list.");
+        }
+        if (!Array.isArray(parsed)) {
+          throw new Error("Please enter a valid list.");
+        }
+        answers[input.id] = parsed;
+      } else {
+        answers[input.id] = raw
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean);
+      }
+      continue;
+    }
+
     const value = formData.get(input.id);
 
     if (typeof value !== "string" || value.trim() === "") {
@@ -272,6 +337,40 @@ export function collectAnswers(config, formData) {
     // Date inputs
     if (input.type === "date") {
       answers[input.id] = normalizeDateInput(value);
+      continue;
+    }
+
+    // Enum inputs
+    if (input.type === "enum") {
+      const trimmed = value.trim();
+      if (Array.isArray(input.values) && input.values.length > 0 && !input.values.includes(trimmed)) {
+        throw new Error("Please select a valid option.");
+      }
+      answers[input.id] = trimmed;
+      continue;
+    }
+
+    // String / text inputs
+    if (input.type === "string" || input.type === "text") {
+      answers[input.id] = value.trim();
+      continue;
+    }
+
+    // Decimal numeric inputs
+    if (input.type === "decimal") {
+      const question = config.questions_spec[input.id];
+      const trimmed = value.trim();
+      const number = Number(trimmed);
+      if (!/^-?\d+(?:\.\d+)?$/.test(trimmed) || !Number.isFinite(number)) {
+        throw new Error("Please enter a valid number.");
+      }
+      if (question?.min !== undefined && number < question.min) {
+        throw new Error("Answer is below the permitted range.");
+      }
+      if (question?.max !== undefined && number > question.max) {
+        throw new Error("Answer is above the permitted range.");
+      }
+      answers[input.id] = number;
       continue;
     }
 

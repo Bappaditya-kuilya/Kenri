@@ -85,6 +85,11 @@ export interface RequestOptions {
   maxRetries?: number;
 }
 
+export interface EvaluateRequestOptions extends RequestOptions {
+  /** Include rule-level evaluation hints in the response when supported. */
+  includeHints?: boolean;
+}
+
 export interface KenriClientOptions {
   /** Per-request timeout in milliseconds; 0 or null disables it. Default 10000. */
   timeoutMs?: number | null;
@@ -107,8 +112,8 @@ export declare class KenriClient {
   listSchemes(params?: SchemeListParams, options?: RequestOptions): Promise<SchemeListResponse>;
   /** The API documents no response schema for this route; the body is passed through. */
   getSchemeVersions(id: string, options?: RequestOptions): Promise<JsonObject>;
-  evaluate(rulepack: JsonObject, inputs: Inputs, asOf: string, options?: RequestOptions): Promise<EvaluateResponse>;
-  screen(rulepacks: JsonObject[], inputs: Inputs, asOf: string, options?: RequestOptions): Promise<ScreenResponse>;
+  evaluate(rulepack: JsonObject, inputs: Inputs, asOf: string, options?: EvaluateRequestOptions): Promise<EvaluateResponse>;
+  screen(rulepacks: JsonObject[], inputs: Inputs, asOf: string, options?: EvaluateRequestOptions): Promise<ScreenResponse>;
   generatePacket(
     schemeId: string,
     version: string,
@@ -119,17 +124,34 @@ export declare class KenriClient {
   ): Promise<JsonObject>;
 }
 
-export type WasmEvaluator = (rulepackJson: string, inputsJson: string, asOf: string) => string;
+export type WasmEvaluator = (rulepackJson: string, inputsJson: string, asOf: string, optionsJson?: string) => string;
+export type WasmScreener = (
+  rulepacksJson: string,
+  jurisdiction: string,
+  inputsJson: string,
+  asOf: string,
+  optionsJson?: string,
+) => string;
+
+export interface LocalEvaluateOptions {
+  includeHints?: boolean;
+}
+
+export interface LocalScreenOptions extends LocalEvaluateOptions {
+  jurisdiction?: string;
+}
 
 export interface KenriLocalClientOptions {
   /** Optional custom async loader returning the WASM evaluator function. */
   loadEngine?: () => Promise<WasmEvaluator>;
   /** Optional pre-initialized WASM evaluator function. */
   evaluator?: WasmEvaluator;
+  /** Optional batch WASM screener function (defaults to globalThis.kenriScreen when loaded). */
+  screener?: WasmScreener;
 }
 
 export declare class KenriLocalClient {
   constructor(options?: KenriLocalClientOptions);
-  evaluate(rulepack: JsonObject, inputs: Inputs, asOf: string): Promise<EvaluateResponse>;
-  screen(rulepacks: JsonObject[], inputs: Inputs, asOf: string): Promise<ScreenResponse>;
+  evaluate(rulepack: JsonObject, inputs: Inputs, asOf: string, options?: LocalEvaluateOptions): Promise<EvaluateResponse>;
+  screen(rulepacks: JsonObject[], inputs: Inputs, asOf: string, options?: LocalScreenOptions): Promise<ScreenResponse>;
 }

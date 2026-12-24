@@ -331,3 +331,84 @@ func TestEvalCtxDerivedWithoutMemoMaps(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestToDecimalFloatAndEvaluate(t *testing.T) {
+	want, err := ParseDecimal("3.75")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := toDecimal(float64(3.75))
+	if !ok || got != want {
+		t.Fatalf("toDecimal(3.75) = (%+v, %v), want (%+v, true)", got, ok, want)
+	}
+	if _, ok := toDecimal(math.NaN()); ok {
+		t.Fatal("expected toDecimal(NaN) to return false")
+	}
+	if _, ok := toDecimal(math.Inf(1)); ok {
+		t.Fatal("expected toDecimal(+Inf) to return false")
+	}
+
+	rp := &Rulepack{
+		ID: "gpa-check", Version: "1", Jurisdiction: "IN",
+		Effective: EffectiveInterval{From: "2026-01-01"},
+		Inputs:    []InputSpec{{ID: "gpa", Type: "decimal"}},
+		Criteria: []Criterion{
+			{ID: "min-gpa", Kind: "require", When: "gpa >= 3 and min(gpa + 0.25, 4) >= 4", Source: "s", Clause: "1"},
+		},
+	}
+	compiled, err := Compile(rp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec, err := compiled.Evaluate(Inputs{"gpa": float64(3.75)}, "2026-06-01", Options{})
+	if err != nil || dec.Outcome != OutcomeEligible {
+		t.Fatalf("expected eligible with float64(3.75), got err=%v dec=%+v", err, dec)
+	}
+}
+
+func TestScreenExplicitListOrderAndInputPolicy(t *testing.T) {
+	rpUS := &Rulepack{
+		ID: "us-scheme", Version: "1", Jurisdiction: "US",
+		Effective: EffectiveInterval{From: "2026-01-01"},
+		Inputs:    []InputSpec{{ID: "n", Type: "int"}},
+		Criteria: []Criterion{
+			{ID: "c1", Kind: "require", When: "enrolled == true and n > 0", Source: "s", Clause: "1"},
+		},
+	}
+	rpIN := &Rulepack{
+		ID: "in-scheme", Version: "1", Jurisdiction: "IN-KA",
+		Effective: EffectiveInterval{From: "2026-01-01"},
+		Inputs:    []InputSpec{{ID: "n", Type: "int"}},
+		Criteria: []Criterion{
+			{ID: "c2", Kind: "require", When: "enrolled == true and n > 10", Source: "s", Clause: "2"},
+		},
+	}
+
+	in := Inputs{
+		"n":        5,
+		"enrolled": true,
+		"as_of":    "2099-01-01",
+	}
+
+	decs, err := ScreenExplicitList([]*Rulepack{rpUS, rpIN}, "", in, "2026-06-01", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(decs) != 2 || decs[0].SchemeID != "us-scheme" || decs[1].SchemeID != "in-scheme" {
+		t.Fatalf("expected [us-scheme, in-scheme] order preserved, got %+v", decs)
+	}
+	if decs[0].Outcome != OutcomeEligible || decs[1].Outcome != OutcomeIneligible {
+		t.Fatalf("unexpected outcomes with undeclared enrolled input: %+v", decs)
+	}
+	if decs[0].AsOf != "2026-06-01" {
+		t.Fatalf("expected reserved as_of override to be ignored, got AsOf=%q", decs[0].AsOf)
+	}
+
+	filtered, err := ScreenExplicitList([]*Rulepack{rpUS, rpIN}, " in-ka ", in, "2026-06-01", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered) != 1 || filtered[0].SchemeID != "in-scheme" {
+		t.Fatalf("expected normalized jurisdiction filter to return only in-scheme, got %+v", filtered)
+	}
+}

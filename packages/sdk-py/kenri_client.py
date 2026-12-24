@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 import json
+import math
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, TypedDict
+
+RETRYABLE_STATUSES = frozenset({429, 503})
+MAX_RETRY_AFTER_SECONDS = 10.0
 
 
 class PaginationMeta(TypedDict):
@@ -65,44 +72,106 @@ def _validate_base_url(base_url: str) -> str:
     return trimmed
 
 
+def _parse_retry_after_seconds(header: str | None) -> float | None:
+    if not header:
+        return None
+    trimmed = header.strip()
+    if not trimmed:
+        return None
+    try:
+        seconds = float(trimmed)
+    except ValueError:
+        try:
+            retry_at = parsedate_to_datetime(trimmed)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if retry_at is None:
+            return None
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=timezone.utc)
+        remaining = retry_at.timestamp() - time.time()
+        return max(0.0, min(remaining, MAX_RETRY_AFTER_SECONDS))
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return min(seconds, MAX_RETRY_AFTER_SECONDS)
+
+
+def _normalize_max_retries(value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError("max_retries must be a non-negative integer")
+    return value
+
+
 class KenriClient:
-    def __init__(self, base_url: str, timeout: float = 10.0) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        timeout: float = 10.0,
+        max_retries: int = 2,
+        retry_base_delay: float = 0.1,
+        max_retry_delay: float = 2.0,
+    ) -> None:
         self.base_url = _validate_base_url(base_url)
         self.timeout = timeout
+        self.max_retries = _normalize_max_retries(max_retries)
+        self.retry_base_delay = max(0.0, float(retry_base_delay))
+        self.max_retry_delay = max(0.0, float(max_retry_delay))
 
-    def _request(self, path: str, method: str = "GET", payload: dict[str, Any] | None = None) -> Any:
+    def _request(
+        self,
+        path: str,
+        method: str = "GET",
+        payload: dict[str, Any] | None = None,
+        max_retries: int | None = None,
+    ) -> Any:
+        retries = self.max_retries if max_retries is None else _normalize_max_retries(max_retries)
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
         headers = {"Content-Type": "application/json"} if data is not None else {}
-        req = urllib.request.Request(f"{self.base_url}{path}", data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                status = getattr(resp, "status", 200)
-                try:
-                    raw = resp.read().decode("utf-8")
-                    return json.loads(raw)
-                except (UnicodeDecodeError, ValueError) as exc:
-                    raise KenriApiError(
-                        status,
-                        "invalid_json",
-                        "expected a valid UTF-8 JSON response body",
-                    ) from exc
-        except urllib.error.HTTPError as exc:
-            raw = exc.read().decode("utf-8", "replace")
-            # A proxy or gateway can answer with plain text or HTML, so a body that
-            # is not the API's JSON error still becomes a KenriApiError: the caller
-            # gets the status and code instead of a JSONDecodeError.
+
+        for attempt in range(retries + 1):
+            req = urllib.request.Request(f"{self.base_url}{path}", data=data, headers=headers, method=method)
             try:
-                err = json.loads(raw).get("error", {}) if raw else {}
-            except ValueError:
-                err = {}
-            if not isinstance(err, dict):
-                err = {}
-            raise KenriApiError(
-                exc.code,
-                err.get("code", "unknown_error"),
-                err.get("message", str(exc)),
-                err.get("details"),
-            ) from exc
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    status = getattr(resp, "status", 200)
+                    try:
+                        raw = resp.read().decode("utf-8")
+                        return json.loads(raw)
+                    except (UnicodeDecodeError, ValueError) as exc:
+                        raise KenriApiError(
+                            status,
+                            "invalid_json",
+                            "expected a valid UTF-8 JSON response body",
+                        ) from exc
+            except urllib.error.HTTPError as exc:
+                if exc.code in RETRYABLE_STATUSES and attempt < retries:
+                    retry_header = exc.headers.get("Retry-After") if exc.headers else None
+                    try:
+                        exc.close()
+                    except Exception:
+                        pass
+                    delay = _parse_retry_after_seconds(retry_header)
+                    if delay is None:
+                        delay = min(self.retry_base_delay * (2**attempt), self.max_retry_delay)
+                    if delay > 0:
+                        time.sleep(delay)
+                    continue
+
+                raw = exc.read().decode("utf-8", "replace")
+                # A proxy or gateway can answer with plain text or HTML, so a body that
+                # is not the API's JSON error still becomes a KenriApiError: the caller
+                # gets the status and code instead of a JSONDecodeError.
+                try:
+                    err = json.loads(raw).get("error", {}) if raw else {}
+                except ValueError:
+                    err = {}
+                if not isinstance(err, dict):
+                    err = {}
+                raise KenriApiError(
+                    exc.code,
+                    err.get("code", "unknown_error"),
+                    err.get("message", str(exc)),
+                    err.get("details"),
+                ) from exc
 
     def list_schemes(
         self,
@@ -186,8 +255,21 @@ class KenriClient:
 class AsyncClient:
     """Zero-dependency async wrapper around KenriClient using asyncio.to_thread."""
 
-    def __init__(self, base_url: str, timeout: float = 10.0) -> None:
-        self._sync = KenriClient(base_url, timeout=timeout)
+    def __init__(
+        self,
+        base_url: str,
+        timeout: float = 10.0,
+        max_retries: int = 2,
+        retry_base_delay: float = 0.1,
+        max_retry_delay: float = 2.0,
+    ) -> None:
+        self._sync = KenriClient(
+            base_url,
+            timeout=timeout,
+            max_retries=max_retries,
+            retry_base_delay=retry_base_delay,
+            max_retry_delay=max_retry_delay,
+        )
         self.base_url = self._sync.base_url
         self.timeout = self._sync.timeout
         self._closed = False

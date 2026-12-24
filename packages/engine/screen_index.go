@@ -198,3 +198,37 @@ func (idx *SchemeIndex) screen(
 
 	return out, nil
 }
+
+// ScreenExplicitList evaluates caller-supplied rulepacks in caller order while
+// applying normalized jurisdiction filtering and preserving explicit non-reserved inputs.
+func ScreenExplicitList(
+	rps []*Rulepack,
+	jurisdiction string,
+	in Inputs,
+	asOf string,
+	opt Options,
+) ([]Decision, error) {
+	want := normalizeJurisdiction(jurisdiction)
+	idx := &SchemeIndex{}
+	out := make([]Decision, 0, len(rps))
+
+	for _, rp := range rps {
+		if rp == nil {
+			continue
+		}
+		if want != "" && normalizeJurisdiction(rp.Jurisdiction) != want {
+			continue
+		}
+		compiled, err := idx.compiledFor(rp)
+		if err != nil {
+			return nil, err
+		}
+		dec, err := compiled.Evaluate(explicitScreenInputs(rp, in), asOf, opt)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, dec)
+	}
+
+	return out, nil
+}

@@ -68,7 +68,7 @@ test("widget rejects missing questions", () => {
 test("widget rejects unsupported input types", () => {
   const config = fixture();
 
-  config.rulepack_spec.inputs[0].type = "string";
+  config.rulepack_spec.inputs[0].type = "custom_unsupported";
 
   assert.throws(
     () => validateConfig(config),
@@ -667,4 +667,57 @@ test("collectAnswers scales currency money inputs and trims valid ISO dates", ()
   );
   assert.equal(normalizeDateInput(" 2026-01-01 "), "2026-01-01");
   assert.throws(() => normalizeDateInput("2026-02-30"), /valid date/);
+});
+
+test("validateConfig and collectAnswers support enum, decimal, string, text, and list inputs", () => {
+  const config = {
+    rulepack_spec: {
+      id: "example.extended-types",
+      status: "reviewed",
+      review_by: "2099-12-31",
+      inputs: [
+        { id: "tier", type: "enum", values: ["basic", "plus"] },
+        { id: "gpa", type: "decimal" },
+        { id: "city", type: "string" },
+        { id: "notes", type: "text" },
+        { id: "tags", type: "list<string>" },
+      ],
+    },
+    questions_spec: {
+      tier: { label: "Plan tier" },
+      gpa: { label: "GPA", min: 0.5, max: 4.5 },
+      city: { label: "City" },
+      notes: { label: "Notes" },
+      tags: { label: "Tags" },
+    },
+  };
+
+  assert.equal(validateConfig(config), config);
+
+  const form = new FormData();
+  form.set("tier", "plus");
+  form.set("gpa", "3.75");
+  form.set("city", "  Delhi ");
+  form.set("notes", "First line notes");
+  form.set("tags", "student, resident");
+
+  const answers = collectAnswers(config, form);
+  assert.deepEqual(
+    { ...answers },
+    {
+      tier: "plus",
+      gpa: 3.75,
+      city: "Delhi",
+      notes: "First line notes",
+      tags: ["student", "resident"],
+    },
+  );
+
+  const badEnum = new FormData();
+  badEnum.set("tier", "enterprise");
+  assert.throws(() => collectAnswers(config, badEnum), /valid option/i);
+
+  const badDecimal = new FormData();
+  badDecimal.set("gpa", "4.6");
+  assert.throws(() => collectAnswers(config, badDecimal), /above the permitted range/i);
 });

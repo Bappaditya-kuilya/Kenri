@@ -623,15 +623,11 @@ func compareValues(a, b any) (int, bool) {
 	if _, bok := b.(Money); bok {
 		return 0, false
 	}
-	if _, isDec := a.(Decimal); isDec {
-		if da, aok := toDecimal(a); aok {
-			if db, bok := toDecimal(b); bok {
-				return CompareDecimal(da, db), true
-			}
-		}
-		return 0, false
-	}
-	if _, isDec := b.(Decimal); isDec {
+	_, aIsDec := a.(Decimal)
+	_, aIsFloat := a.(float64)
+	_, bIsDec := b.(Decimal)
+	_, bIsFloat := b.(float64)
+	if aIsDec || bIsDec || aIsFloat || bIsFloat {
 		if da, aok := toDecimal(a); aok {
 			if db, bok := toDecimal(b); bok {
 				return CompareDecimal(da, db), true

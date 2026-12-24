@@ -118,8 +118,7 @@ func (d Decimal) String() string {
 
 func decimalFromInt(v int64) Decimal { return Decimal{Scaled: v, Scale: 0} }
 
-// toDecimal converts int/int64/Decimal expression values; floats are
-// rejected so authored decimals never pick up binary rounding drift.
+// toDecimal converts int/int64/Decimal and finite float64 expression values.
 func toDecimal(v any) (Decimal, bool) {
 	switch n := v.(type) {
 	case Decimal:
@@ -128,6 +127,14 @@ func toDecimal(v any) (Decimal, bool) {
 		return decimalFromInt(int64(n)), true
 	case int64:
 		return decimalFromInt(n), true
+	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return Decimal{}, false
+		}
+		if d, err := ParseDecimal(strconv.FormatFloat(n, 'f', -1, 64)); err == nil {
+			return d, true
+		}
+		return Decimal{}, false
 	default:
 		return Decimal{}, false
 	}

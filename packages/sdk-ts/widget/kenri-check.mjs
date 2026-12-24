@@ -73,7 +73,10 @@ const styles = `
   }
 
   input[type="number"],
-  input[type="date"] {
+  input[type="date"],
+  input[type="text"],
+  select,
+  textarea {
     display: block;
     width: 100%;
     padding: 10px;
@@ -342,87 +345,13 @@ export class KenriCheck extends HTMLElement {
     renderQuestion(input, question, index) {
     const hintId = `question-hint-${index}`;
     const inputId = `question-input-${index}`;
-        if (input.type === "date") {
-  const group = element("div", null, {
-    class: "question",
-  });
-
-  const label = element(
-    "label",
-    question.label,
-    {
-      for: inputId,
-      class: "question-title",
-    },
-  );
-
-  const field = element("input", null, {
-    id: inputId,
-    name: input.id,
-    type: "date",
-    autocomplete: "off",
-    "aria-describedby": question.hint
-      ? hintId
-      : undefined,
-  });
-
-  group.append(label);
-
-  if (question.hint) {
-    group.append(
-      element("small", question.hint, {
-        id: hintId,
-        class: "hint",
-      }),
-    );
-  }
-
-  group.append(field);
-
-  return group;
-}
-   if (input.type === "int" || input.type === "money") {
-      const decimals =
-        input.type === "money" ? getCurrencyDecimals(input.currency) : null;
-      const step =
-        decimals === 3 ? "0.001" : decimals === 2 ? "0.01" : "1";
-      const inputmode =
-        decimals !== null && decimals > 0 ? "decimal" : "numeric";
-      const labelText =
-        input.type === "money" && input.currency
-          ? `${question.label} (${String(input.currency).trim().toUpperCase()})`
-          : question.label;
-
-      const group = element("div", null, {
-        class: "question",
+    const createLabeledControl = (labelText, control) => {
+      const group = element("div", null, { class: "question" });
+      const label = element("label", labelText, {
+        for: inputId,
+        class: "question-title",
       });
-
-      const label = element(
-        "label",
-        labelText,
-        {
-          for: inputId,
-          class: "question-title",
-        },
-      );
-
-      const field = element("input", null, {
-        id: inputId,
-        name: input.id,
-        type: "number",
-        step,
-        inputmode,
-        autocomplete: "off",
-        placeholder: input.type === "money" ? "Enter amount" : "Enter number",
-        min: question.min,
-        max: question.max,
-        "aria-describedby": question.hint
-          ? hintId
-          : undefined,
-      });
-
       group.append(label);
-
       if (question.hint) {
         group.append(
           element("small", question.hint, {
@@ -431,10 +360,120 @@ export class KenriCheck extends HTMLElement {
           }),
         );
       }
-
-      group.append(field);
-
+      group.append(control);
       return group;
+    };
+
+    const describedBy = question.hint ? hintId : undefined;
+
+    if (input.type === "date") {
+      return createLabeledControl(
+        question.label,
+        element("input", null, {
+          id: inputId,
+          name: input.id,
+          type: "date",
+          autocomplete: "off",
+          "aria-describedby": describedBy,
+        }),
+      );
+    }
+
+    if (input.type === "int" || input.type === "money" || input.type === "decimal") {
+      const decimals =
+        input.type === "money" ? getCurrencyDecimals(input.currency) : null;
+      const step =
+        input.type === "decimal"
+          ? "any"
+          : decimals === 3
+            ? "0.001"
+            : decimals === 2
+              ? "0.01"
+              : "1";
+      const inputmode =
+        input.type === "decimal" || (decimals !== null && decimals > 0)
+          ? "decimal"
+          : "numeric";
+      const labelText =
+        input.type === "money" && input.currency
+          ? `${question.label} (${String(input.currency).trim().toUpperCase()})`
+          : question.label;
+
+      return createLabeledControl(
+        labelText,
+        element("input", null, {
+          id: inputId,
+          name: input.id,
+          type: "number",
+          step,
+          inputmode,
+          autocomplete: "off",
+          placeholder: input.type === "money" ? "Enter amount" : "Enter number",
+          min: question.min,
+          max: question.max,
+          "aria-describedby": describedBy,
+        }),
+      );
+    }
+
+    if (input.type === "enum") {
+      if (Array.isArray(input.values) && input.values.length > 0) {
+        const select = element("select", null, {
+          id: inputId,
+          name: input.id,
+          autocomplete: "off",
+          "aria-describedby": describedBy,
+        });
+        select.append(element("option", "Select an option", { value: "" }));
+        for (const optionValue of input.values) {
+          select.append(element("option", optionValue, { value: optionValue }));
+        }
+        return createLabeledControl(question.label, select);
+      }
+      return createLabeledControl(
+        question.label,
+        element("input", null, {
+          id: inputId,
+          name: input.id,
+          type: "text",
+          autocomplete: "off",
+          placeholder: "Enter option",
+          "aria-describedby": describedBy,
+        }),
+      );
+    }
+
+    if (input.type === "text") {
+      return createLabeledControl(
+        question.label,
+        element("textarea", null, {
+          id: inputId,
+          name: input.id,
+          rows: "3",
+          autocomplete: "off",
+          placeholder: "Enter details",
+          "aria-describedby": describedBy,
+        }),
+      );
+    }
+
+    if (
+      input.type === "string" ||
+      input.type === "list" ||
+      (typeof input.type === "string" && /^list<.+>$/.test(input.type))
+    ) {
+      const isList = input.type !== "string";
+      return createLabeledControl(
+        question.label,
+        element("input", null, {
+          id: inputId,
+          name: input.id,
+          type: "text",
+          autocomplete: "off",
+          placeholder: isList ? "Enter comma-separated values" : "Enter answer",
+          "aria-describedby": describedBy,
+        }),
+      );
     }
 
     const fieldset = element("fieldset", null, {

@@ -99,5 +99,39 @@ func main() {
 		return string(out)
 	}))
 
+	js.Global().Set("kenriScreenExplicit", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if len(args) < 4 {
+			return marshalError("expected (rulepacksJson, jurisdiction, inputsJson, asOf[, optionsJson])")
+		}
+		var rps []*engine.Rulepack
+		if err := json.Unmarshal([]byte(args[0].String()), &rps); err != nil {
+			return marshalError("invalid rulepacks json")
+		}
+		jurisdiction := args[1].String()
+		var in engine.Inputs
+		if err := json.Unmarshal([]byte(args[2].String()), &in); err != nil {
+			return marshalError("invalid inputs json")
+		}
+		asOf := args[3].String()
+		opts, err := parseWasmOptions(args, 4)
+		if err != nil {
+			return marshalError("invalid options json")
+		}
+		for _, rp := range rps {
+			if rp == nil {
+				return marshalError("rulepack entry must not be null")
+			}
+		}
+		decisions, err := engine.ScreenExplicitList(rps, jurisdiction, in, asOf, opts)
+		if err != nil {
+			return marshalError(err.Error())
+		}
+		out, err := json.Marshal(decisions)
+		if err != nil {
+			return marshalError("failed to serialize screen decisions")
+		}
+		return string(out)
+	}))
+
 	select {}
 }
