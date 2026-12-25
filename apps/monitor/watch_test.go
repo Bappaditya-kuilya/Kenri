@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -421,5 +422,44 @@ func TestRetryAfterDelayBoundsAndParsing(t *testing.T) {
 	}
 	if got := retryAfterDelay("bogus", 4, baseDelay, maxDelay); got != maxDelay {
 		t.Fatalf("attempt 4 exponential backoff -> %v, want cap %v", got, maxDelay)
+	}
+}
+
+func TestWatchStateSaveCreatesParentDirs(t *testing.T) {
+	state := &WatchState{Version: 1, Entries: map[string]WatchEntry{
+		"https://a.example/x": {Digest: strings.Repeat("a", 64)},
+	}}
+	path := filepath.Join(t.TempDir(), "nested", "deeper", "state.json")
+	if err := state.Save(path); err != nil {
+		t.Fatalf("Save into missing directory: %v", err)
+	}
+	loaded, err := LoadWatchState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Entries["https://a.example/x"].Digest != strings.Repeat("a", 64) {
+		t.Fatalf("round trip lost entry: %+v", loaded.Entries)
+	}
+}
+
+func TestWatchStateSaveLeavesNoTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	state := &WatchState{Version: 1, Entries: map[string]WatchEntry{}}
+	for i := 0; i < 2; i++ {
+		if err := state.Save(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "state.json" {
+		names := []string{}
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("dir holds %v; want only state.json", names)
 	}
 }

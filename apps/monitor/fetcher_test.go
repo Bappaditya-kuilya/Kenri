@@ -303,6 +303,8 @@ func TestIsBlockedIPBlocksReservedAndAllowsPublic(t *testing.T) {
 	blocked := []string{
 		"100.64.0.1",
 		"100.127.255.254",
+		"198.18.0.1",
+		"198.19.255.254",
 		"10.0.0.1",
 		"172.16.0.1",
 		"192.168.1.1",
@@ -333,6 +335,10 @@ func TestIsBlockedIPBlocksReservedAndAllowsPublic(t *testing.T) {
 	allowed := []string{
 		"8.8.8.8",
 		"1.1.1.1",
+		"100.63.255.255",
+		"100.128.0.1",
+		"198.17.255.255",
+		"198.20.0.1",
 		"2606:4700:4700::1111",
 	}
 	for _, raw := range allowed {

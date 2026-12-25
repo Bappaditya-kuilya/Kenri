@@ -55,7 +55,10 @@ func LoadWatchState(path string) (*WatchState, error) {
 }
 
 // Save writes the state file atomically (temp file + rename in the same
-// directory) so a crashed CI run cannot leave a half-written baseline.
+// directory) so a crashed CI run cannot leave a half-written baseline. The
+// parent directory is created when missing, and the temp file is synced to
+// disk before the rename so a crash right after Save cannot leave an empty
+// or truncated state file in place of the old one.
 func (s *WatchState) Save(path string) error {
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -63,6 +66,9 @@ func (s *WatchState) Save(path string) error {
 	}
 	data = append(data, '\n')
 	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(dir, ".monitor-state-*.tmp")
 	if err != nil {
 		return err
@@ -70,6 +76,10 @@ func (s *WatchState) Save(path string) error {
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return err
 	}
