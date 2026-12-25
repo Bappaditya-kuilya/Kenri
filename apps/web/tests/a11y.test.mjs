@@ -124,6 +124,41 @@ test('workspace editorial summary uses accessible headings, labels, and table se
   assert.match(workspace, /<th scope="col">/);
 });
 
+test('workspace creation tabs support WAI-ARIA tablist/tabpanel keyboard navigation and live regions', () => {
+  const tools = fs.readFileSync('apps/web/src/app/workspace/workspace-tools.tsx', 'utf8');
+
+  assert.match(tools, /role="tablist"/);
+  assert.match(tools, /aria-controls="workspace-panel-ai"/);
+  assert.match(tools, /aria-controls="workspace-panel-bulk"/);
+  assert.match(tools, /aria-controls="workspace-panel-url"/);
+  assert.match(tools, /aria-controls="workspace-panel-rules"/);
+  assert.match(tools, /role="tabpanel"/);
+  assert.match(tools, /aria-labelledby="workspace-tab-ai"/);
+  assert.match(tools, /aria-labelledby="workspace-tab-rules"/);
+  assert.match(tools, /tabIndex=\{tab === "ai" \? 0 : -1\}/);
+  assert.match(tools, /const step = dir === "rtl" \? -1 : 1;/);
+  assert.match(tools, /event\.key === "ArrowRight"/);
+  assert.match(tools, /event\.key === "ArrowLeft"/);
+  assert.match(tools, /event\.key === "Home"/);
+  assert.match(tools, /event\.key === "End"/);
+  assert.match(tools, /role="group" aria-label=\{`Condition \$\{idx \+ 1\}`\}/);
+  assert.match(tools, /aria-label=\{`Remove condition \$\{idx \+ 1\}`\}/);
+  assert.match(tools, /role="status" aria-live="polite" aria-atomic="true"/);
+  assert.match(tools, /role="alert" aria-atomic="true"/);
+});
+
+test('program detail eligibility checker preserves focus and accessible landmarks', () => {
+  const checker = fs.readFileSync('apps/web/src/app/programs/detail/eligibility-check.tsx', 'utf8');
+
+  assert.match(checker, /aria-live="polite" aria-atomic="true"/);
+  assert.match(checker, /aria-labelledby="what-if-heading"/);
+  assert.match(checker, /<h3 id="what-if-heading">/);
+  assert.match(checker, /aria-expanded=\{whatIfExpanded\}/);
+  assert.match(checker, /aria-controls="what-if-explorer-body"/);
+  assert.match(checker, /resultHeading\.current\?\.focus\(\)/);
+  assert.match(checker, /role="alert" aria-atomic="true"/);
+});
+
 test('rendered static pages satisfy landmark uniqueness, ARIA integrity, accessible names, and skip links', (t) => {
   const missing = OUT_PAGES.filter((p) => !fs.existsSync(p.file));
   if (missing.length > 0) {

@@ -1,7 +1,7 @@
 "use client";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import {
   draftSchemeWithAI,
   extractMetadataFromText,
@@ -114,8 +114,26 @@ export function WorkspaceTools({
   onApplyDraft: (draft: Partial<BulkSchemeRow>) => void;
   onBulkDone: (summary: { submitted: number; skipped: number }) => void;
 }) {
-  const { t } = useI18n();
-  const [tab, setTab] = useState<"ai" | "bulk" | "url" | "rules">("ai");
+  const TAB_ORDER = ["ai", "bulk", "url", "rules"] as const;
+  type BuilderTab = (typeof TAB_ORDER)[number];
+  const { t, dir } = useI18n();
+  const [tab, setTab] = useState<BuilderTab>("ai");
+  const tabRefs = useRef<Partial<Record<BuilderTab, HTMLButtonElement | null>>>({});
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, current: BuilderTab) {
+    const idx = TAB_ORDER.indexOf(current);
+    const step = dir === "rtl" ? -1 : 1;
+    let nextIdx = -1;
+    if (event.key === "ArrowRight") nextIdx = (idx + step + TAB_ORDER.length) % TAB_ORDER.length;
+    else if (event.key === "ArrowLeft") nextIdx = (idx - step + TAB_ORDER.length) % TAB_ORDER.length;
+    else if (event.key === "Home") nextIdx = 0;
+    else if (event.key === "End") nextIdx = TAB_ORDER.length - 1;
+    else return;
+    event.preventDefault();
+    const nextTab = TAB_ORDER[nextIdx];
+    setTab(nextTab);
+    tabRefs.current[nextTab]?.focus();
+  }
   const [provider, setProvider] = useState<AiProvider>("gemini");
   const [apiKey, setApiKey] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
@@ -292,14 +310,14 @@ export function WorkspaceTools({
       <h2 id="workspace-tools-heading">{t("workspace.builder_heading")}</h2>
       <p>{t("workspace.builder_description")}</p>
       <div className="actions workspace-tabs" role="tablist" aria-label={t("workspace.builder_methods_label")}>
-        <button type="button" role="tab" aria-selected={tab === "ai"} className={tab === "ai" ? "primary" : "secondary"} onClick={() => setTab("ai")}>{t("workspace.builder_tab_ai")}</button>
-        <button type="button" role="tab" aria-selected={tab === "bulk"} className={tab === "bulk" ? "primary" : "secondary"} onClick={() => setTab("bulk")}>{t("workspace.builder_tab_bulk")}</button>
-        <button type="button" role="tab" aria-selected={tab === "url"} className={tab === "url" ? "primary" : "secondary"} onClick={() => setTab("url")}>{t("workspace.builder_tab_url")}</button>
-        <button type="button" role="tab" aria-selected={tab === "rules"} className={tab === "rules" ? "primary" : "secondary"} onClick={() => setTab("rules")}>{t("workspace.builder_tab_rules")}</button>
+        <button id="workspace-tab-ai" ref={(el) => { tabRefs.current.ai = el; }} type="button" role="tab" aria-selected={tab === "ai"} aria-controls="workspace-panel-ai" tabIndex={tab === "ai" ? 0 : -1} className={tab === "ai" ? "primary" : "secondary"} onClick={() => setTab("ai")} onKeyDown={(e) => handleTabKeyDown(e, "ai")}>{t("workspace.builder_tab_ai")}</button>
+        <button id="workspace-tab-bulk" ref={(el) => { tabRefs.current.bulk = el; }} type="button" role="tab" aria-selected={tab === "bulk"} aria-controls="workspace-panel-bulk" tabIndex={tab === "bulk" ? 0 : -1} className={tab === "bulk" ? "primary" : "secondary"} onClick={() => setTab("bulk")} onKeyDown={(e) => handleTabKeyDown(e, "bulk")}>{t("workspace.builder_tab_bulk")}</button>
+        <button id="workspace-tab-url" ref={(el) => { tabRefs.current.url = el; }} type="button" role="tab" aria-selected={tab === "url"} aria-controls="workspace-panel-url" tabIndex={tab === "url" ? 0 : -1} className={tab === "url" ? "primary" : "secondary"} onClick={() => setTab("url")} onKeyDown={(e) => handleTabKeyDown(e, "url")}>{t("workspace.builder_tab_url")}</button>
+        <button id="workspace-tab-rules" ref={(el) => { tabRefs.current.rules = el; }} type="button" role="tab" aria-selected={tab === "rules"} aria-controls="workspace-panel-rules" tabIndex={tab === "rules" ? 0 : -1} className={tab === "rules" ? "primary" : "secondary"} onClick={() => setTab("rules")} onKeyDown={(e) => handleTabKeyDown(e, "rules")}>{t("workspace.builder_tab_rules")}</button>
       </div>
 
       {tab === "ai" && (
-        <div className="workspace-fields">
+        <div id="workspace-panel-ai" role="tabpanel" aria-labelledby="workspace-tab-ai" tabIndex={0} className="workspace-fields">
           <div className="workspace-fields-row">
             <label>AI Provider
               <select value={provider} onChange={(e) => updateKey(apiKey, e.target.value as AiProvider)}>
@@ -326,7 +344,7 @@ export function WorkspaceTools({
       )}
 
       {tab === "bulk" && (
-        <div className="workspace-fields">
+        <div id="workspace-panel-bulk" role="tabpanel" aria-labelledby="workspace-tab-bulk" tabIndex={0} className="workspace-fields">
           <div className="actions">
             <button type="button" className="secondary" onClick={() => triggerBlobDownload("kenri-schemes-template.csv", "text/csv;charset=utf-8", BULK_CSV_TEMPLATE)}>Download CSV template</button>
             <button type="button" className="secondary" onClick={() => triggerBlobDownload("kenri-schemes-template.json", "application/json;charset=utf-8", BULK_JSON_TEMPLATE)}>Download JSON template</button>
@@ -343,7 +361,7 @@ export function WorkspaceTools({
             <button type="button" className="secondary" disabled={busy} onClick={() => void submitBulk(false)}>Save all as drafts</button>
           </div>
           {bulkPreview && (
-            <div className="checker-message" role="status">
+            <div className="checker-message" role="status" aria-live="polite" aria-atomic="true">
               <p><strong>{bulkPreview.validCount}</strong> valid row(s), <strong>{bulkPreview.errors.length}</strong> error(s).</p>
               {bulkPreview.errors.length > 0 && (
                 <ul>{bulkPreview.errors.slice(0, 10).map((msg, i) => <li key={i}>{msg}</li>)}</ul>
@@ -354,7 +372,7 @@ export function WorkspaceTools({
       )}
 
       {tab === "url" && (
-        <div className="workspace-fields">
+        <div id="workspace-panel-url" role="tabpanel" aria-labelledby="workspace-tab-url" tabIndex={0} className="workspace-fields">
           <label>Official HTTPS URL
             <input type="url" value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="https://..." />
           </label>
@@ -366,12 +384,12 @@ export function WorkspaceTools({
       )}
 
       {tab === "rules" && (
-        <div className="workspace-fields">
+        <div id="workspace-panel-rules" role="tabpanel" aria-labelledby="workspace-tab-rules" tabIndex={0} className="workspace-fields">
           <label>Scheme slug (used for rulepack ID)
             <input value={ruleSlug} onChange={(e) => updateRuleSlug(e.target.value)} placeholder="e.g. winter-fuel-payment" />
           </label>
           {rules.map((r, idx) => (
-            <div key={idx} className="panel workspace-rule-card filters">
+            <div key={idx} role="group" aria-label={`Condition ${idx + 1}`} className="panel workspace-rule-card filters">
               <label>Input ID <input value={r.id} onChange={(e) => updateRules(rules.map((x, i) => i === idx ? { ...x, id: e.target.value } : x))} /></label>
               <label>Question <input value={r.label} onChange={(e) => updateRules(rules.map((x, i) => i === idx ? { ...x, label: e.target.value } : x))} /></label>
               <label>Criterion kind
@@ -417,7 +435,7 @@ export function WorkspaceTools({
                 </label>
               )}
               {rules.length > 1 && (
-                <button type="button" className="secondary" onClick={() => updateRules(rules.filter((_, i) => i !== idx))}>Remove</button>
+                <button type="button" className="secondary" aria-label={`Remove condition ${idx + 1}`} onClick={() => updateRules(rules.filter((_, i) => i !== idx))}>Remove</button>
               )}
             </div>
           ))}
@@ -453,7 +471,7 @@ export function WorkspaceTools({
               })}
             </div>
             {dryRunResult && (
-              <p role="status">WASM outcome: <strong>{dryRunResult.outcome}</strong> (missing: {dryRunResult.missing_inputs.length ? dryRunResult.missing_inputs.join(", ") : "none"})</p>
+              <p role="status" aria-live="polite" aria-atomic="true">WASM outcome: <strong>{dryRunResult.outcome}</strong> (missing: {dryRunResult.missing_inputs.length ? dryRunResult.missing_inputs.join(", ") : "none"})</p>
             )}
           </div>
         </div>
@@ -461,8 +479,8 @@ export function WorkspaceTools({
 
       <BundleVerifyPanel />
 
-      {status && <p className="checker-message" role="status">{status}</p>}
-      {error && <p className="checker-message" role="alert">{error}</p>}
+      {status && <p className="checker-message" role="status" aria-live="polite" aria-atomic="true">{status}</p>}
+      {error && <p className="checker-message" role="alert" aria-atomic="true">{error}</p>}
     </section>
   );
 }

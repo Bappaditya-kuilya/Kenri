@@ -295,10 +295,10 @@ export function EligibilityCheck({ vaultId, program, programTitle, check, inline
             <button className="secondary" type="reset">{t("checker.clear")}</button>
           </div>
         </fieldset>
-        {loadError && <div className="checker-message" role="alert"><p>{t("checker.load_error")}</p><button type="button" className="secondary" onClick={() => { setLoadError(false); setAttempt((value) => value + 1); }}>{t("checker.retry")}</button></div>}
-        {expired && <p className="checker-message" role="status">{t("checker.expired")}</p>}
-        {!published && !loadError && <p className="checker-message" role="status">{t("checker.loading")}</p>}
-        {evaluationError && <p className="checker-message" role="alert">{t("checker.eval_error")}</p>}
+        {loadError && <div className="checker-message" role="alert" aria-atomic="true"><p>{t("checker.load_error")}</p><button type="button" className="secondary" onClick={() => { setLoadError(false); setAttempt((value) => value + 1); }}>{t("checker.retry")}</button></div>}
+        {expired && <p className="checker-message" role="status" aria-live="polite">{t("checker.expired")}</p>}
+        {!published && !loadError && <p className="checker-message" role="status" aria-live="polite">{t("checker.loading")}</p>}
+        {evaluationError && <p className="checker-message" role="alert" aria-atomic="true">{t("checker.eval_error")}</p>}
       </form>
 
       <VaultPanel
@@ -343,10 +343,10 @@ export function EligibilityCheck({ vaultId, program, programTitle, check, inline
         />
       )}
       {decision && (
-        <section className="panel" aria-label={t("what_if.heading")}>
+        <section className="panel" aria-labelledby="what-if-heading">
           <header className="checker-header">
             <div>
-              <h3>{t("what_if.heading")}</h3>
+              <h3 id="what-if-heading">{t("what_if.heading")}</h3>
               <p className="muted">{t("what_if.subtitle")}</p>
             </div>
             <div className="actions">
