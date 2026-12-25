@@ -243,5 +243,202 @@ test("verifyConfiguredBundle skips trust without configured key and verifies whe
   assert.match(failed.errors.join("\n"), /signature verification failed/);
 });
 
-  verifyPinnedBundle,
-  PINNED_PUBLISHER_KEYS,
+test("verifyPinnedBundle accepts trusted KID with matching pinned key", async () => {
+  const { files } = makeBundle();
+  const entries = {};
+  for (const [path, content] of Object.entries(files)) {
+    entries[path] = createHash("sha256").update(content).digest("hex");
+  }
+  const { publicKey, privateKey } = (await import("node:crypto")).generateKeyPairSync("ec", {
+    namedCurve: "P-256",
+  });
+  const publicKeyPem = publicKey.export({ type: "spki", format: "pem" });
+  const bundle = {
+    entries,
+    rulepacks: [
+      { id: "in.example", version: "0.1.0" },
+      { id: "uk.example", version: "0.1.0" },
+    ],
+    kid: "prod-2026",
+    public_key_pem: publicKeyPem,
+    signature_hex: "",
+  };
+  bundle.signature_hex = sign("sha256", Buffer.from(canonicalSignedPayload(bundle)), {
+    key: privateKey,
+    dsaEncoding: "der",
+  }).toString("hex");
+  const pinnedKeys = { "prod-2026": publicKeyPem };
+  const result = await verifyPinnedBundle(bundle, files, pinnedKeys);
+  assert.equal(result.ok, true, result.errors.join("\n"));
+});
+
+test("verifyPinnedBundle rejects untrusted KID", async () => {
+  const { bundle, files, publicKeyPem } = makeBundle();
+  bundle.kid = "unknown-kid";
+  const pinnedKeys = { "prod-2026": publicKeyPem };
+  const result = await verifyPinnedBundle(bundle, files, pinnedKeys);
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join("\n"), /untrusted|not pinned/);
+});
+
+test("verifyPinnedBundle rejects trusted KID with mismatched public key", async () => {
+  const { files } = makeBundle();
+  const entries = {};
+  for (const [path, content] of Object.entries(files)) {
+    entries[path] = createHash("sha256").update(content).digest("hex");
+  }
+  const { publicKey: pinnedKey } = (await import("node:crypto")).generateKeyPairSync("ec", {
+    namedCurve: "P-256",
+  });
+  const { publicKey: attackerKey, privateKey: attackerPrivateKey } =
+    (await import("node:crypto")).generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const pinnedPem = pinnedKey.export({ type: "spki", format: "pem" });
+  const attackerPem = attackerKey.export({ type: "spki", format: "pem" });
+  const bundle = {
+    entries,
+    rulepacks: [
+      { id: "in.example", version: "0.1.0" },
+      { id: "uk.example", version: "0.1.0" },
+    ],
+    kid: "prod-2026",
+    public_key_pem: attackerPem,
+    signature_hex: "",
+  };
+  bundle.signature_hex = sign("sha256", Buffer.from(canonicalSignedPayload(bundle)), {
+    key: attackerPrivateKey,
+    dsaEncoding: "der",
+  }).toString("hex");
+  const pinnedKeys = { "prod-2026": pinnedPem };
+  const result = await verifyPinnedBundle(bundle, files, pinnedKeys);
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join("\n"), /key mismatch|untrusted/);
+});
+
+test("verifyPinnedBundle rejects expired bundle", async () => {
+  const { bundle, files, publicKeyPem } = makeBundle();
+  bundle.kid = "prod-2026";
+  bundle.expires_at = "2020-01-01T00:00:00Z";
+  bundle.signature_hex = sign("sha256", Buffer.from(canonicalSignedPayload(bundle)), {
+    key: (await import("node:crypto")).generateKeyPairSync("ec", { namedCurve: "P-256" })
+      .privateKey,
+    dsaEncoding: "der",
+  }).toString("hex");
+  const pinnedKeys = { "prod-2026": publicKeyPem };
+  const result = await verifyPinnedBundle(bundle, files, pinnedKeys);
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join("\n"), /expired/);
+});
+
+test("verifyPinnedBundle accepts non-expired bundle", async () => {
+  const { files } = makeBundle();
+  const entries = {};
+  for (const [path, content] of Object.entries(files)) {
+    entries[path] = createHash("sha256").update(content).digest("hex");
+  }
+  const { publicKey, privateKey } = (await import("node:crypto")).generateKeyPairSync("ec", {
+    namedCurve: "P-256",
+  });
+  const publicKeyPem = publicKey.export({ type: "spki", format: "pem" });
+  const bundle = {
+    entries,
+    rulepacks: [
+      { id: "in.example", version: "0.1.0" },
+      { id: "uk.example", version: "0.1.0" },
+    ],
+    kid: "prod-2026",
+    public_key_pem: publicKeyPem,
+    expires_at: "2030-01-01T00:00:00Z",
+    signature_hex: "",
+  };
+  bundle.signature_hex = sign("sha256", Buffer.from(canonicalSignedPayload(bundle)), {
+    key: privateKey,
+    dsaEncoding: "der",
+  }).toString("hex");
+  const pinnedKeys = { "prod-2026": publicKeyPem };
+  const result = await verifyPinnedBundle(bundle, files, pinnedKeys);
+  assert.equal(result.ok, true, result.errors.join("\n"));
+});
+
+function makeSignedBundle(expiresAt) {
+  const { files } = makeBundle();
+  const entries = {};
+  for (const [path, content] of Object.entries(files)) {
+    entries[path] = createHash("sha256").update(content).digest("hex");
+  }
+  const { publicKey, privateKey } = generateKeyPairSync("ec", {
+    namedCurve: "P-256",
+  });
+  const publicKeyPem = publicKey.export({ type: "spki", format: "pem" });
+  const bundle = {
+    entries,
+    rulepacks: [
+      { id: "in.example", version: "0.1.0" },
+      { id: "uk.example", version: "0.1.0" },
+    ],
+    kid: "prod-2026",
+    public_key_pem: publicKeyPem,
+    ...(expiresAt ? { expires_at: expiresAt } : {}),
+    signature_hex: "",
+  };
+  bundle.signature_hex = sign("sha256", Buffer.from(canonicalSignedPayload(bundle)), {
+    key: privateKey,
+    dsaEncoding: "der",
+  }).toString("hex");
+  return { bundle, files, publicKeyPem };
+}
+
+test("canonicalSignedPayload omits expires_at when manifest.expires_at is absent", () => {
+  const manifest = {
+    entries: { a: "0".repeat(64) },
+    rulepacks: [{ id: "in.example", version: "0.1.0" }],
+    kid: "prod-2026",
+    public_key_pem: "pk",
+    signature_hex: "ab",
+  };
+  assert.ok(!canonicalSignedPayload(manifest).includes("expires_at"));
+});
+
+test("canonicalSignedPayload includes expires_at after rulepacks when present", () => {
+  const manifest = {
+    entries: { a: "0".repeat(64) },
+    rulepacks: [{ id: "in.example", version: "0.1.0" }],
+    kid: "prod-2026",
+    public_key_pem: "pk",
+    expires_at: "2030-01-01T00:00:00Z",
+    signature_hex: "ab",
+  };
+  const payload = canonicalSignedPayload(manifest);
+  assert.ok(payload.includes('"expires_at":"2030-01-01T00:00:00Z"'));
+  assert.ok(payload.indexOf("rulepacks") < payload.indexOf("expires_at"));
+});
+
+test("verifyPinnedBundle rejects date-only expires_at", async () => {
+  const { bundle, files, publicKeyPem } = makeSignedBundle("2030-01-01");
+  const pinnedKeys = { "prod-2026": publicKeyPem };
+  const result = await verifyPinnedBundle(bundle, files, pinnedKeys);
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join("\n"), /invalid expires_at/);
+});
+
+test("verifyPinnedBundle rejects impossible date expires_at", async () => {
+  const { bundle, files, publicKeyPem } = makeSignedBundle("2030-02-30T00:00:00Z");
+  const pinnedKeys = { "prod-2026": publicKeyPem };
+  const result = await verifyPinnedBundle(bundle, files, pinnedKeys);
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join("\n"), /invalid expires_at/);
+});
+
+test("verifyPinnedBundle rejects non-RFC3339 expires_at", async () => {
+  const { bundle, files, publicKeyPem } = makeSignedBundle("not-a-date");
+  const pinnedKeys = { "prod-2026": publicKeyPem };
+  const result = await verifyPinnedBundle(bundle, files, pinnedKeys);
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join("\n"), /invalid expires_at/);
+});
+
+test("verifyPinnedBundle accepts RFC3339 expires_at with numeric offset", async () => {
+  const { bundle, files, publicKeyPem } = makeSignedBundle("2030-01-01T00:00:00+00:00");
+  const pinnedKeys = { "prod-2026": publicKeyPem };
+  const result = await verifyPinnedBundle(bundle, files, pinnedKeys);
+  assert.equal(result.ok, true, result.errors.join("\n"));
+});

@@ -3,8 +3,13 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import {
   ensureWasmEngine,
+  evaluateWithWasm,
   getLastWasmLoadResult,
+  getVerifiedBundle,
   loadWasmEngine,
+  markBundleVerified,
+  screenWithWasm,
+  clearVerifiedBundle,
 } from "../src/lib/wasm-engine.ts";
 
 // Minimal valid WASM binary header: magic "\0asm" + version 1.
@@ -140,5 +145,77 @@ test("ensureWasmEngine returns true when matching SHA-256 and kenriEvaluate regi
     });
     assert.equal(ok, true);
     assert.deepEqual(getLastWasmLoadResult(), { ok: true });
+  });
+});
+
+function decision() {
+  return JSON.stringify({
+    scheme_id: "s",
+    version: "1",
+    status: "ok",
+    as_of: "2026-01-01",
+    outcome: "eligible",
+    missing_inputs: [],
+    criteria: [],
+    rulepack_digest: "",
+    decision_digest: "",
+  });
+}
+
+const verifiedBundle = {
+  entries: { "rulepacks/in.example.yaml": "0".repeat(64) },
+  rulepacks: [
+    { id: "in.example", version: "0.1.0" },
+    { id: "uk.example", version: "0.2.0" },
+  ],
+  signature_hex: "ab",
+};
+
+test("evaluateWithWasm requires rulepack from verified bundle", async () => {
+  clearVerifiedBundle();
+  assert.equal(getVerifiedBundle(), null);
+  await withMockWindow(async (win) => {
+    win.kenriEvaluate = () => decision();
+    // No bundle verified: directly-supplied rulepack still evaluates.
+    assert.equal(evaluateWithWasm({ id: "in.example", version: "0.1.0" }, {}, "2026-01-01")?.outcome, "eligible");
+    // Verify a bundle.
+    markBundleVerified(verifiedBundle);
+    assert.equal(getVerifiedBundle(), verifiedBundle);
+    // Rulepack from the verified bundle evaluates.
+    assert.equal(
+      evaluateWithWasm({ id: "in.example", version: "0.1.0" }, {}, "2026-01-01")?.outcome,
+      "eligible",
+    );
+    // Rulepack not from the verified bundle is rejected.
+    assert.equal(evaluateWithWasm({ id: "other.example", version: "0.1.0" }, {}, "2026-01-01"), null);
+    // Missing id is rejected under the gate.
+    assert.equal(evaluateWithWasm({ version: "0.1.0" }, {}, "2026-01-01"), null);
+    clearVerifiedBundle();
+  });
+});
+
+test("screenWithWasm requires all rulepacks from verified bundle", async () => {
+  clearVerifiedBundle();
+  await withMockWindow(async (win) => {
+    win.kenriScreen = () => "[]";
+    // No bundle verified: direct rulepacks still screen.
+    assert.deepEqual(screenWithWasm([{ id: "x", version: "1" }], "IN", {}, "2026-01-01"), []);
+    markBundleVerified(verifiedBundle);
+    // All rulepacks from the verified bundle pass.
+    assert.deepEqual(
+      screenWithWasm(
+        [{ id: "in.example", version: "0.1.0" }, { id: "uk.example", version: "0.2.0" }],
+        "IN",
+        {},
+        "2026-01-01",
+      ),
+      [],
+    );
+    // Any non-matching rulepack fails closed.
+    assert.equal(
+      screenWithWasm([{ id: "in.example", version: "0.1.0" }, { id: "rogue.example", version: "9" }], "IN", {}, "2026-01-01"),
+      null,
+    );
+    clearVerifiedBundle();
   });
 });

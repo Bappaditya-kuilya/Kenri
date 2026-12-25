@@ -215,6 +215,22 @@ export async function ensureWasmEngine(options?: WasmLoadOptions): Promise<boole
  * Evaluates a rulepack locally via window.kenriEvaluate without any network I/O.
  * Returns null if the WASM engine is unavailable or returns an invalid payload.
  */
+/**
+ * True when `rulepack` is an { id, version } pair present in the verified
+ * bundle's rulepacks. Used by the bundle verification gate so only
+ * bundle-sourced rulepacks are evaluated after a bundle is verified.
+ */
+function rulepackInVerifiedBundle(
+  rulepack: unknown,
+  verified: BundleManifest,
+): boolean {
+  const rp = rulepack as { id?: unknown; version?: unknown } | undefined;
+  if (!rp || typeof rp.id !== "string") return false;
+  return verified.rulepacks.some(
+    (v) => v.id === rp.id && (v.version ?? "") === (rp.version ?? ""),
+  );
+}
+
 export function evaluateWithWasm(
   rulepack: unknown,
   answers: Record<string, unknown>,
@@ -222,6 +238,10 @@ export function evaluateWithWasm(
   options?: WasmEvalOptions,
 ): WasmDecision | null {
   if (typeof window === "undefined" || typeof window.kenriEvaluate !== "function") {
+    return null;
+  }
+  const verified = getVerifiedBundle();
+  if (verified && !rulepackInVerifiedBundle(rulepack, verified)) {
     return null;
   }
   try {
@@ -253,6 +273,14 @@ export function screenWithWasm(
   options?: WasmEvalOptions,
 ): WasmDecision[] | null {
   if (typeof window === "undefined" || typeof window.kenriScreen !== "function") {
+    return null;
+  }
+  const verified = getVerifiedBundle();
+  if (
+    verified &&
+    (!Array.isArray(rulepacks) ||
+      !rulepacks.every((rp) => rulepackInVerifiedBundle(rp, verified)))
+  ) {
     return null;
   }
   try {

@@ -238,22 +238,25 @@ func buildSignedManifest(opts signOptions) (bundleManifest, error) {
 
 // signedManifestContent is the canonical payload bound by the ECDSA signature.
 // Field order is part of the encoding and must stay aligned with the web verifier:
-// entries, kid, public_key_pem, rulepacks. encoding/json sorts the entries map keys.
+// entries, kid, public_key_pem, rulepacks, expires_at (omitted when empty).
+// encoding/json sorts the entries map keys.
 type signedManifestContent struct {
 	Entries   map[string]string `json:"entries"`
 	KID       string            `json:"kid"`
 	PublicKey string            `json:"public_key_pem"`
 	Rulepacks []engine.Rulepack `json:"rulepacks"`
+	ExpiresAt string            `json:"expires_at,omitempty"`
 }
 
 func canonicalSignedPayload(m *bundleManifest) ([]byte, error) {
 	rulepacks := append([]engine.Rulepack(nil), m.Rulepacks...)
 	sortRulepacks(rulepacks)
 	payload, err := json.Marshal(signedManifestContent{
-		Entries:   m.Entries,
-		KID:       m.KID,
-		PublicKey: m.PublicKey,
-		Rulepacks: rulepacks,
+		Entries:  m.Entries,
+		KID:      m.KID,
+		PublicKey m.PublicKey,
+		Rulepacks rulepacks,
+		ExpiresAt m.ExpiresAt,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("marshal signed manifest content: %w", err)

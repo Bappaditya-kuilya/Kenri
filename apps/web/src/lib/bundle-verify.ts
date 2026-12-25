@@ -2,8 +2,8 @@
 // P-256 signature checking via WebCrypto, matching tools/bundle (Go).
 //
 // The Go tool signs sha256(canonical JSON of entries, kid, public_key_pem,
-// and rulepacks) with ECDSA ASN.1/DER. Here we rebuild the same canonical
-// payload (Go struct field order, sorted map keys, omitempty, HTML
+// rulepacks, and expires_at) with ECDSA ASN.1/DER. Here we rebuild the same
+// canonical payload (Go struct field order, sorted map keys, omitempty, HTML
 // escaping), convert the DER signature to the raw r||s form WebCrypto
 // expects, and verify against a configured public key — never a key
 // that arrives inside the bundle itself.
@@ -243,12 +243,16 @@ function compareRulepacks(a: BundleManifest["rulepacks"][number], b: BundleManif
  */
 export function canonicalSignedPayload(manifest: BundleManifest): string {
   const rulepacks = [...manifest.rulepacks].sort(compareRulepacks);
-  return `{${[
+  const parts = [
     `"entries":${canonicalEntries(manifest.entries)}`,
     `"kid":${goJSONString(manifest.kid ?? "")}`,
     `"public_key_pem":${goJSONString(manifest.public_key_pem ?? "")}`,
     `"rulepacks":[${rulepacks.map((rulepack) => canonicalRulepack(rulepack)).join(",")}]`,
-  ].join(",")}}`;
+  ];
+  if (manifest.expires_at) {
+    parts.push(`"expires_at":${goJSONString(manifest.expires_at)}`);
+  }
+  return `{${parts.join(",")}}`;
 }
 
 export function hexToBytes(hex: string): Uint8Array {
@@ -386,6 +390,25 @@ export async function verifyBundle(
 export const PINNED_PUBLISHER_KEYS: Record<string, string> = {};
 
 /**
+ * Strict RFC3339 parse: rejects date-only strings and impossible dates
+ * (e.g. 2026-02-30) that lenient `new Date()` accepts by rolling over.
+ */
+function parseStrictRfc3339(value: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!m) return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  if (
+    d.getUTCFullYear() !== +m[1] ||
+    d.getUTCMonth() + 1 !== +m[2] ||
+    d.getUTCDate() !== +m[3]
+  ) {
+    return null;
+  }
+  return d;
+}
+
+/**
  * Verify a bundle against pinned publisher keys, with expiry and rollback
  * checks, before it is trusted for evaluation.
  *
@@ -424,12 +447,12 @@ export async function verifyPinnedBundle(
   }
 
   if (manifest.expires_at) {
-    const expiry = new Date(manifest.expires_at).getTime();
-    if (Number.isNaN(expiry)) {
+    const expiry = parseStrictRfc3339(manifest.expires_at);
+    if (!expiry) {
       errors.push(`invalid expires_at: ${manifest.expires_at}`);
       return { ok: false, errors };
     }
-    if (Date.now() >= expiry) {
+    if (Date.now() >= expiry.getTime()) {
       errors.push(`bundle expired at ${manifest.expires_at}`);
       return { ok: false, errors };
     }
