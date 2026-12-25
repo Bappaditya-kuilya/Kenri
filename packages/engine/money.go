@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/big"
@@ -93,6 +94,7 @@ func ParseDecimal(s string) (Decimal, error) {
 			}
 		}
 	}
+	fracPart = strings.TrimRight(fracPart, "0")
 	if len(fracPart) > MaxDecimalScale {
 		return Decimal{}, fmt.Errorf("decimal literal %q exceeds max scale %d", s, MaxDecimalScale)
 	}
@@ -147,7 +149,78 @@ func (d Decimal) String() string {
 
 func decimalFromInt(v int64) Decimal { return Decimal{Scaled: v, Scale: 0} }
 
-// toDecimal converts int/int64/Decimal and finite float64 expression values.
+// parseSignedDecimal parses an optional leading '-' followed by a fixed-point
+// or exponent-form decimal literal, preserving exact precision without float64.
+// Trailing fractional zeros are stripped and the sign is applied before
+// checking int64 range bounds (so math.MinInt64 is accepted).
+func parseSignedDecimal(s string) (Decimal, error) {
+	if s == "" {
+		return Decimal{}, fmt.Errorf("empty decimal literal")
+	}
+	neg := false
+	if s[0] == '-' {
+		neg = true
+		s = s[1:]
+	}
+	if s == "" {
+		return Decimal{}, fmt.Errorf("malformed decimal literal %q", "-")
+	}
+	mantissa := s
+	exp := 0
+	if idx := strings.IndexAny(s, "eE"); idx >= 0 {
+		mantissa = s[:idx]
+		expStr := s[idx+1:]
+		if expStr == "" {
+			return Decimal{}, fmt.Errorf("malformed decimal exponent in %q", s)
+		}
+		parsedExp, err := strconv.Atoi(expStr)
+		if err != nil {
+			return Decimal{}, fmt.Errorf("malformed decimal exponent in %q", s)
+		}
+		exp = parsedExp
+	}
+	intPart, fracPart, hasDot := strings.Cut(mantissa, ".")
+	if strings.Contains(fracPart, ".") {
+		return Decimal{}, fmt.Errorf("malformed decimal literal %q", s)
+	}
+	if hasDot && fracPart == "" {
+		return Decimal{}, fmt.Errorf("malformed decimal literal %q: digits required after '.'", s)
+	}
+	if intPart == "" && fracPart == "" {
+		return Decimal{}, fmt.Errorf("malformed decimal literal %q", s)
+	}
+	for _, part := range []string{intPart, fracPart} {
+		for _, r := range part {
+			if r < '0' || r > '9' {
+				return Decimal{}, fmt.Errorf("malformed decimal literal %q", s)
+			}
+		}
+	}
+	digits := strings.TrimLeft(intPart+fracPart, "0")
+	if digits == "" {
+		return Decimal{Scaled: 0, Scale: 0}, nil
+	}
+	scaled, ok := new(big.Int).SetString(digits, 10)
+	if !ok {
+		return Decimal{}, fmt.Errorf("malformed decimal literal %q", s)
+	}
+	if neg {
+		scaled.Neg(scaled)
+	}
+	scale := len(fracPart) - exp
+	if scale < 0 {
+		if len(digits)-scale > 19 {
+			return Decimal{}, fmt.Errorf("decimal result out of range")
+		}
+		scaled.Mul(scaled, pow10(-scale))
+		scale = 0
+	}
+	return decimalFromBig(scaled, scale)
+}
+
+// toDecimal converts int/int64/Decimal, json.Number, and finite float64
+// expression values into exact Decimal values. json.Number is parsed directly
+// without passing through float64.
 func toDecimal(v any) (Decimal, bool) {
 	switch n := v.(type) {
 	case Decimal:
@@ -156,14 +229,15 @@ func toDecimal(v any) (Decimal, bool) {
 		return decimalFromInt(int64(n)), true
 	case int64:
 		return decimalFromInt(n), true
+	case json.Number:
+		d, err := parseSignedDecimal(n.String())
+		return d, err == nil
 	case float64:
 		if math.IsNaN(n) || math.IsInf(n, 0) {
 			return Decimal{}, false
 		}
-		if d, err := ParseDecimal(strconv.FormatFloat(n, 'f', -1, 64)); err == nil {
-			return d, true
-		}
-		return Decimal{}, false
+		d, err := parseSignedDecimal(strconv.FormatFloat(n, 'f', -1, 64))
+		return d, err == nil
 	default:
 		return Decimal{}, false
 	}
@@ -178,10 +252,28 @@ func (d Decimal) scaledAt(scale int) *big.Int {
 }
 
 func decimalFromBig(scaled *big.Int, scale int) (Decimal, error) {
+	if scaled.Sign() == 0 {
+		return Decimal{Scaled: 0, Scale: 0}, nil
+	}
+	ten := big.NewInt(10)
+	rem := new(big.Int)
+	q := new(big.Int)
+	// Strip redundant trailing fractional zeros before checking int64 bounds.
+	for scale > 0 {
+		q.QuoRem(scaled, ten, rem)
+		if rem.Sign() != 0 {
+			break
+		}
+		scaled, q = q, scaled
+		scale--
+	}
+	if scale > MaxDecimalScale {
+		return Decimal{}, fmt.Errorf("decimal result exceeds max scale %d", MaxDecimalScale)
+	}
 	if !scaled.IsInt64() {
 		return Decimal{}, fmt.Errorf("decimal result out of range")
 	}
-	return Decimal{Scaled: scaled.Int64(), Scale: scale}.Normalize(), nil
+	return Decimal{Scaled: scaled.Int64(), Scale: scale}, nil
 }
 
 // CompareDecimal returns -1, 0 or 1 comparing exact fixed-point values.
@@ -198,11 +290,8 @@ func AddDecimal(a, b Decimal) (Decimal, error) {
 }
 
 func SubDecimal(a, b Decimal) (Decimal, error) {
-	neg, err := b.Neg()
-	if err != nil {
-		return Decimal{}, err
-	}
-	return AddDecimal(a, neg)
+	scale := max(a.Scale, b.Scale)
+	return decimalFromBig(new(big.Int).Sub(a.scaledAt(scale), b.scaledAt(scale)), scale)
 }
 
 func MulDecimal(a, b Decimal) (Decimal, error) {
@@ -235,8 +324,8 @@ func DivDecimal(a, b Decimal) (Decimal, error) {
 	return decimalFromBig(q, target)
 }
 
-// decimalArith applies + - * / to two expression values. Whole-number
-// results come back as int64 so existing integer expressions keep their type.
+// decimalArith applies + - * / to two expression values, returning a Decimal
+// so whole-number intermediates preserve decimal arithmetic semantics.
 func decimalArith(op string, lv, rv any) (any, error) {
 	a, aok := toDecimal(lv)
 	b, bok := toDecimal(rv)
@@ -261,9 +350,6 @@ func decimalArith(op string, lv, rv any) (any, error) {
 	}
 	if err != nil {
 		return nil, err
-	}
-	if res.Scale == 0 {
-		return res.Scaled, nil
 	}
 	return res, nil
 }
