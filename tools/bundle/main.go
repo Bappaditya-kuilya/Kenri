@@ -37,6 +37,10 @@ type bundleManifest struct {
 	PublicKey    string            `json:"public_key_pem,omitempty"`
 	KID          string            `json:"kid,omitempty"`
 	ExpiresAt    string            `json:"expires_at,omitempty"`
+	// PreviousKIDs lists publisher KIDs accepted during a key-rotation transition
+	// window. The signer does not populate it; the verifier may accept a bundle
+	// signed by any key in this list for a bounded window after a KID rotation.
+	// Operators must remove old KIDs from this list after the window closes.
 	PreviousKIDs []string          `json:"previous_kids,omitempty"`
 }
 
@@ -252,11 +256,11 @@ func canonicalSignedPayload(m *bundleManifest) ([]byte, error) {
 	rulepacks := append([]engine.Rulepack(nil), m.Rulepacks...)
 	sortRulepacks(rulepacks)
 	payload, err := json.Marshal(signedManifestContent{
-		Entries:  m.Entries,
-		KID:      m.KID,
-		PublicKey m.PublicKey,
-		Rulepacks rulepacks,
-		ExpiresAt m.ExpiresAt,
+		Entries:   m.Entries,
+		KID:       m.KID,
+		PublicKey: m.PublicKey,
+		Rulepacks: rulepacks,
+		ExpiresAt: m.ExpiresAt,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("marshal signed manifest content: %w", err)

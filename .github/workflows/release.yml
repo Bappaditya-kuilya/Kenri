@@ -59,10 +59,16 @@ jobs:
           fi
           printf '%s' "$KENRI_BUNDLE_KEY" > /tmp/publisher_key.pem
           chmod 600 /tmp/publisher_key.pem
+          trap 'shred -u /tmp/publisher_key.pem 2>/dev/null || true' EXIT
+          if ! openssl ec -in /tmp/publisher_key.pem -noout -text 2>/dev/null | grep -q 'ASN1 OID: prime256v1'; then
+            echo "KENRI_BUNDLE_KEY must be an ECDSA P-256 private key" >&2
+            exit 1
+          fi
           openssl dgst -sha256 -sign /tmp/publisher_key.pem -out dist/checksums.txt.sig dist/checksums.txt
           openssl dgst -sha256 -sign /tmp/publisher_key.pem -out dist/kenri.wasm.sig dist/kenri.wasm
           shred -u /tmp/publisher_key.pem
-          echo "KENRI_BUNDLE_KID=${{ secrets.KENRI_BUNDLE_KID }}" >> $GITHUB_ENV
+          trap - EXIT
+          echo "KENRI_BUNDLE_KID=${{ secrets.KENRI_BUNDLE_KID }}" >> "$GITHUB_ENV"
       - name: Publish bundle KID sidecar with signed artifacts
         if: env.KENRI_BUNDLE_KID != ''
         run: |

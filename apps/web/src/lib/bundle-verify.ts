@@ -387,6 +387,9 @@ export async function verifyBundle(
  * these keys may be evaluated. Populate from release-signing key material;
  * never accept a key embedded in the bundle itself.
  */
+// PINNED_PUBLISHER_KEYS maps publisher key IDs to their PEM public keys.
+// Populate at build time from the release signing key material (e.g. via an env
+// var or build-time injection); never accept a key embedded in the bundle itself.
 export const PINNED_PUBLISHER_KEYS: Record<string, string> = {};
 
 /**
